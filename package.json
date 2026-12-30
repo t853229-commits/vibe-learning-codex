@@ -1,6 +1,6 @@
 {
   "name": "vibe-learning-codex",
-  "version": "0.2.0-beta.1",
+  "version": "0.2.0",
   "description": "Vibe Learning：问一句，AI 边讲边画一张图讲给你听。Windows 预览版，使用本机 Codex CLI。",
   "type": "module",
   "private": true,

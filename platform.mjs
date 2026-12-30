@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 
 function isFile(f) { try { return fs.statSync(f).isFile(); } catch { return false; } }
 
@@ -53,6 +53,18 @@ export function spawnCodex(args, options = {}) {
 export function codexSync(args, options = {}) {
   const command = codexCommand(options.env);
   return execFileSync(command.file, [...command.args, ...args], { windowsHide: true, ...options });
+}
+
+// Login status may be reported on stderr even on success (Codex CLI 0.177.4).
+// Return only the classification; never expose process output or login material.
+export function codexLoginStatus(env=process.env, run=spawnSync) {
+  try {
+    const command=codexCommand(env);
+    const r=run(command.file,[...command.args,'login','status'],{env,encoding:'utf8',windowsHide:true,timeout:20000,stdio:['ignore','pipe','pipe']});
+    if (r.error || r.status!==0) return {chatgpt:false};
+    const output=String(r.stdout||'')+'\n'+String(r.stderr||'');
+    return {chatgpt:output.split(/\r?\n/).some(line=>/^Logged in using ChatGPT[.!]?$/i.test(line.trim()))};
+  } catch {return {chatgpt:false};}
 }
 
 // Pass only runtime/network settings and CLI discovery. Authentication is handled by

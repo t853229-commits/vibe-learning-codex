@@ -6,7 +6,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { codexCommand, findBrowser, codexEnvironment } from '../platform.mjs';
+import { codexCommand, findBrowser, codexEnvironment, codexLoginStatus } from '../platform.mjs';
 import { codexArgs } from '../codex-agent.mjs';
 
 const request = (url, options = {}) => fetch(url, { ...options, headers: { Connection:'close', ...options.headers } });
@@ -60,6 +60,13 @@ test('Windows: 安装、中文空格路径、后台启停、Codex 问答和持�
   assert.equal(codexCommand({ VIBE_LEARNING_CODEX: shim }).file, process.execPath);
   assert.deepEqual(codexCommand({ VIBE_LEARNING_CODEX: shim }).args, [cli]);
   assert.throws(() => codexCommand({ VIBE_LEARNING_CODEX: path.join(temp, 'missing.exe') }), /找不到/);
+  const loginEnv={VIBE_LEARNING_CODEX:shim};
+  const fake=(status,stdout,stderr)=>()=>({status,stdout,stderr});
+  assert.equal(codexLoginStatus(loginEnv,fake(0,'','Logged in using ChatGPT')).chatgpt,true);
+  assert.equal(codexLoginStatus(loginEnv,fake(0,'Logged in using ChatGPT','')).chatgpt,true);
+  assert.equal(codexLoginStatus(loginEnv,fake(1,'','Logged in using ChatGPT')).chatgpt,false);
+  assert.equal(codexLoginStatus(loginEnv,fake(0,'','Logged in using API key')).chatgpt,false);
+  assert.equal(codexLoginStatus(loginEnv,fake(0,'','Not logged in using ChatGPT')).chatgpt,false);
   const probe = net.createServer();
   await new Promise(r => probe.listen(0, '127.0.0.1', r));
   const port = probe.address().port;

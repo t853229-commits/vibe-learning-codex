@@ -40,7 +40,7 @@
 
 **CLI 模式流式限制**：CLI 的 `item.completed` 只传送已完成的回答，不保证逐字增量。想尝试标准 App Server 真正的文本增量，请看下面的实验模式；不会在失败后自动切换。
 
-## App Server 试验模式（0.2.0 beta）
+## App Server 实时增量模式（0.2.0 预览）
 
 CLI 0.177.4 的 App Server 不提供与 `codex exec --ignore-user-config` 等价的、可验证的现有用户配置隔离选项。因此本模式不在个人 `CODEX_HOME` 下直接启动 App Server，不读取/复制令牌，不使用现有 MCP、插件、Hooks、个人技能或指令作为学习上下文。启动时只用专用目录 `~/.vibe-learning-codex-app-server/` 和独立 ChatGPT 登录；正常 Codex 登录不受影响。
 
@@ -58,7 +58,7 @@ CLI 0.177.4 的 App Server 不提供与 `codex exec --ignore-user-config` 等价
        $env:VIBE_LEARNING_BACKEND = 'app-server'
        node setup.mjs
 
-   若直接运行网页，可用 `node serve.mjs`。默认仍是端口 4188，与专用数据目录分开。切换明确的 CLI 回退：先停止当前服务，再设 `$env:VIBE_LEARNING_BACKEND = 'cli'` 并重建入口。**登录失败或隔离检查失败时不自动回退，也不重试到另一个模型/计费方式。**
+   若直接运行网页，可用 `node serve.mjs`。默认仍是端口 4188，与专用数据目录分开。若旧版正在 4188 使用，可在新克隆目录设置 VIBE_LEARNING_PORT=4189 并指定独立 VIBE_LEARNING_HOME 后运行，这样不会中止旧服务或混用记录。切换明确的 CLI 回退：先停止当前服务，再设 `$env:VIBE_LEARNING_BACKEND = 'cli'` 并重建入口。**登录失败或隔离检查失败时不自动回退，也不重试到另一个模型/计费方式。**
 
 4. 专用登录退出：先停止该学习服务，由本人执行 `node app-server-setup.mjs --logout`。它仅对专用目录执行官方 Codex logout，不更改正常 Codex 登录，也不删除学习数据。
 
@@ -66,7 +66,7 @@ App Server 使用标准 stdio JSON-RPC 初始化、检查有效配置和账户�
 
 此模式在任何学习提示送出前校验专用配置、账户类型、线程 sandbox、审批和指令来源。有效设置必须为 read-only/never、无 MCP/自定义 instructions/hooks/plugins，关闭 shell、统一执行、apps、图片访问、额外代理及主机技能发现。未知工具/审批请求会被拒绝和中断。实际隔离仍依托 Codex 的已公开权限机制和 Windows 沙箱，不是额外的操作系统安全边界；遵守组织策略，任何不匹配都失败关闭。
 
-**实验状态：** 本分支已通过模拟协议、首次增量时序、错误及取消测试，并验证本机 App Server 无登录时拒绝发送提示。真实已登录模型的端到端增量及图解，需专用 ChatGPT 登录后运行验证；不要将模拟协议测试误认为实机模型验证。
+**实测结果（Windows / Codex CLI 0.177.4）：** 专用 ChatGPT 登录后的真实浏览器 LIFO 问答生成一个四步 SVG 图解，QA=1、FIG=1，答复约 33 秒完成。浏览器实际收到 1,361 个增量，第一段文本比完成事件早 27.552 秒；真实中断测试收到 turn/interrupt ACK、interrupted 状态，进程退出。四种窗口尺寸交互检查和 7 项自动测试均通过。此结果证明本机版本的真实增量路径，但不是所有账号、模型和未来版本的兼容性保证。
 
 
 ## 日常操作

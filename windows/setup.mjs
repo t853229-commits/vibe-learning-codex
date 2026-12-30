@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { codexSync, codexEnvironment } from '../platform.mjs';
+import { codexSync, codexEnvironment, codexLoginStatus } from '../platform.mjs';
 import { appServerEnvironment } from '../app-server-home.mjs';
 
 const here = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -11,10 +11,7 @@ export function setupWindows() {
   if (!['cli','app-server'].includes(backend)) throw new Error('VIBE_LEARNING_BACKEND must be cli or app-server');
   const cliEnv=backend==='app-server'?appServerEnvironment():codexEnvironment(process.env);
   codexSync(['--version'], { env: cliEnv, stdio: 'pipe', timeout: 20000 });
-  try {
-    const status = codexSync(['login', 'status'], { env: cliEnv, encoding: 'utf8', timeout: 20000 });
-    if (!/Logged in using ChatGPT/i.test(status)) console.warn('登录状态不是 ChatGPT；请确认当前 Codex 计费配置。');
-  } catch { console.warn('未确认登录状态；提问前请确认 Codex CLI 可用。'); }
+  if (!codexLoginStatus(cliEnv).chatgpt) console.warn('未确认 ChatGPT 登录；请确认当前登录及计费配置。');
   const data = process.env.VIBE_LEARNING_HOME || path.join(here, 'data-codex');
   const appDir = process.env.VIBE_LEARNING_APP_DIR || here;
   fs.mkdirSync(data, { recursive: true });

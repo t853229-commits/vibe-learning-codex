@@ -1,4 +1,4 @@
-import {spawnCodex,codexSync} from './platform.mjs';
+import {spawnCodex,codexSync,codexLoginStatus} from './platform.mjs';
 import {prepareAppServerHome,verifyAppServerHome,appServerEnvironment} from './app-server-home.mjs';
 const mode=process.argv[2]||'--prepare';
 if(!['--prepare','--login','--status','--logout'].includes(mode)) {console.error('Use --prepare, --login, --status, or --logout');process.exit(2);}
@@ -9,7 +9,7 @@ try{
   else {
     const env=appServerEnvironment();
     if(mode==='--status'){
-      let logged=false;try{logged=/Logged in using ChatGPT/i.test(codexSync(['login','status'],{env,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:20000}));}catch{}
+      const logged=codexLoginStatus(env).chatgpt;
       console.log(logged?'已使用 ChatGPT 登录。':'独立 App Server 未登录或尚未确认 ChatGPT 登录。');if(!logged)process.exitCode=1;
     } else if(mode==='--logout') {
       codexSync(['logout'],{env,stdio:'inherit',timeout:20000});
