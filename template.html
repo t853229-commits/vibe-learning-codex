@@ -556,7 +556,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     <nav class="parts-nav" id="parts-nav" aria-label="这一集分几段" hidden><button type="button" data-part="pre">预习</button><button type="button" data-part="learn">学</button><button type="button" data-part="review">复习</button></nav>
     <button type="button" class="btn" id="btn-video" hidden>视频</button>
     <button type="button" class="btn" id="btn-retells" data-go="~r" hidden>复述</button>
-    <button type="button" class="btn" id="btn-map" title="所有页和问题画成一张地图">地图</button>
+    <a class="btn" id="sync-link" href="/_sync" title="选择此目标是否同步">同步</a><button type="button" class="btn" id="btn-map" title="所有页和问题画成一张地图">地图</button>
   </header>
 
   <section class="view" aria-label="问答">
@@ -592,6 +592,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   const $ = (id) => document.getElementById(id);
   // 项目本身。刚开的项目，后台起好标题和底稿后会换成新的（见 topicChanged）
   let TOPIC = JSON.parse($('topic-data').textContent);
+  $('sync-link').href='/_sync'+'?slug='+encodeURIComponent(TOPIC.slug);
   const SPEC = JSON.parse($('spec-data').textContent);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const now = () => new Date().toISOString();

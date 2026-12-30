@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>双机同步 · Vibe Learning</title>
+<style>
+:root{color-scheme:light;--bg:#f4f6fa;--paper:#fff;--ink:#18243b;--muted:#53627c;--line:#d9e0eb;--blue:#345fe7;--warn:#8a4b07;--ok:#176446}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}main{max-width:1000px;margin:auto;padding:24px 18px 56px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}h1{margin:0;font-size:27px}h2{font-size:20px;margin:0 0 12px}h3{font-size:17px;margin:0 0 6px;overflow-wrap:anywhere}p{margin:6px 0;color:var(--muted)}a{color:#2753c8}button,input{font:inherit}button{border:1px solid var(--line);background:#fff;color:var(--ink);padding:8px 12px;border-radius:9px;cursor:pointer}button.primary{background:var(--blue);border-color:var(--blue);color:white}button:disabled{opacity:.5;cursor:not-allowed}button:hover:not(:disabled){filter:brightness(.96)}label{display:inline-flex;gap:8px;align-items:flex-start;cursor:pointer}input[type=text]{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:9px}input[type=checkbox]{accent-color:var(--blue);height:16px;width:16px;flex:none;margin-top:4px}.card,.panel{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:16px;margin:10px 0}.card{border-radius:10px;padding:13px;margin:8px 0}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.split{justify-content:space-between}.small{font-size:13px}.badge{display:inline-block;font-weight:600;padding:3px 8px;background:#edf1f8;border-radius:100px;font-size:12px}.badge.ok{background:#e7f5ed;color:var(--ok)}.badge.warn{background:#fff3df;color:var(--warn)}.notice{background:#fff8eb;border:1px solid #ebd7b0;border-radius:10px;padding:12px;color:#704809;margin:12px 0}.notice p{color:inherit}.status{padding:9px 12px;border-radius:8px;background:#e7f0ff;color:#23417b;min-height:42px;white-space:pre-wrap;overflow-wrap:anywhere}.status.err{background:#fdeceb;color:#9a2222}.files{display:grid;gap:6px;max-height:200px;overflow:auto;margin:9px 0;padding:8px;background:#f8fafc;border:1px solid var(--line);border-radius:8px}.files span{overflow-wrap:anywhere}.code{font-family:monospace;overflow-wrap:anywhere;font-size:13px}section{margin:24px 0}.empty{padding:15px;color:var(--muted);background:#f8fafc;border:1px dashed var(--line);border-radius:8px}.focused{outline:2px solid var(--blue)}@media(max-width:600px){main{padding:14px 10px 30px}h1{font-size:23px}.card,.panel{padding:11px}}
+</style>
+</head>
+<body><main>
+<header><h1>双机同步 <span class="badge">预览</span></h1><a href="/">返回学习首页</a></header>
+<p>为每个学习目标单独决定是否同步。默认只留本机，关闭同步不会删除另一台已经收到的内容。</p>
+<div class="notice">
+<strong>只共享自己的专用传输目录</strong>
+<p>两台设备先用 Syncthing 配对，再把同一专用文件夹分配为“发送与接收”。本应用不会安装 Syncthing、修改网络设置或把数据上传 GitHub。同步包在本地文件夹中是明文（由 Syncthing 负责传输加密），只选择自己的个人非敏感学习资料；凭据、日志、私密或单位内网资料禁止分享。系统不会完整识别所有机密内容，尤其二进制附件。</p>
+</div>
+<div class="panel">
+<h2>传输目录与设备</h2>
+<p id="device">本机同步尚未配置。</p>
+<label for="transport" class="small">专用本地文件夹的绝对路径（请先创建空文件夹）</label>
+<input id="transport" type="text" placeholder="例如 D:\VibeLearningSync" autocomplete="off" spellcheck="false">
+<div class="row" style="margin-top:9px"><label><input id="transport-confirm" type="checkbox"><span>我确认这个目录仅供自己的两台设备交换明确选择的学习包。</span></label></div>
+<div class="row" style="margin-top:9px"><button id="configure" class="primary">保存传输目录</button><button id="refresh">刷新本机与接收列表</button></div>
+<p id="connection"><span class="badge warn">实际设备连接：未验证</span> 请在 Syncthing 客户端查看对端在线状态。</p>
+<p id="directory-status"></p><p id="auto-summary" aria-live="polite"></p>
+</div>
+<div id="message" class="status" role="status" aria-live="polite">尚未执行同步。</div>
+<section><h2>我的学习目标</h2><p class="small">首次交换并核对可信对端后可开启后台同步。附件必须独立勾选保存；默认仅本地，不后台发送。</p><div id="topics"></div></section>
+<section><h2>等待接收的同步包</h2><p class="small">每个包均先进行完整性与路径检查。自己生成的包不会再导入。收到后请选择合并或仅复制为一个本地主题。</p><div id="inbox"></div></section>
+<section><h2>冲突与处理</h2><p class="small">两端同时修改同一项时不会覆盖本机。远端完整包保留在本机同步档案中，可另存独立副本。</p><div id="conflicts"></div></section>
+<section><h2>接收结果与回执</h2><p class="small">校验到匹配的对端回执文件表示对端应用报告已接收，不证明设备现在仍在线，也不独立证明设备身份。</p><div id="receipts"></div><div id="imports"></div></section>
+</main>
+<script>
+(() => {
+'use strict';
+const $=id=>document.getElementById(id);
+const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
+const badge=(text,cls='')=>el('span',text,'badge '+cls);
+const row=(...children)=>{const n=el('div',undefined,'row');n.append(...children);return n;};
+const short=id=>String(id||'').slice(0,8);
+const when=at=>at?new Date(at).toLocaleString():'';
+const size=n=>n<1024?n+' B':Math.round(n/1024)+' KB';
+let busy=false,state=null;
+const message=(text,error=false)=>{$('message').textContent=text;$('message').className='status'+(error?' err':'');};
+async function api(name,body){
+const opt=body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
+const r=await fetch('/api/sync/'+name,opt);let data;try{data=await r.json();}catch{throw new Error('本机服务响应异常。');}
+if(!r.ok)throw new Error(data.message||data.error||'同步操作失败。');return data;
+}
+async function action(fn){
+if(busy)return;busy=true;document.body.setAttribute('aria-busy','true');
+try{await fn();await refresh(false);}catch(e){message(e.message||'同步操作失败。',true);}finally{busy=false;document.body.removeAttribute('aria-busy');}
+}
+function button(text,fn,primary=false,disabled=false){
+const b=el('button',text,primary?'primary':'');b.type='button';b.disabled=disabled;b.addEventListener('click',()=>action(fn));return b;
+}
+function itemsBox(items,selected=[]){
+const box=el('div',undefined,'files'),checks=[];
+if(!items.length){box.append(el('span','没有可选资料（或附件为不支持类型/超限）。','small'));return{box,selected:()=>[]};}
+for(const f of items){const check=el('input');check.type='checkbox';check.checked=selected.includes(f.path);
+const label=el('label');label.append(check,el('span',f.path+' · '+size(f.size),'small'));box.append(label);checks.push([f.path,check]);}
+return{box,selected:()=>checks.filter(x=>x[1].checked).map(x=>x[0])};
+}
+function empty(parent,text){parent.append(el('div',text,'empty'))}
+function render(){
+$('device').textContent=state.deviceId?'本机应用设备 ID：'+state.deviceId:'本机同步尚未配置。';
+if(document.activeElement!==$('transport'))$('transport').value=state.transport||'';
+$('directory-status').textContent=state.transportError?state.transportError:state.transport?'本机传输目录已配置。实际对端连接仍未验证。':'尚未选择传输目录。';
+const valid=!!state.transport&&!state.transportError;
+const topics=$('topics');topics.replaceChildren();
+if(!state.topics.length)empty(topics,'还没有学习主题。');
+for(const p of state.topics){
+const card=el('article',undefined,'card');card.dataset.slug=p.slug;
+if(new URLSearchParams(location.search).get('slug')===p.slug)card.classList.add('focused');
+const title=el('a',p.title);title.href='/'+encodeURIComponent(p.slug)+'/';
+const h=el('h3');h.append(title);card.append(row(h,badge(p.enabled?'同步已开启':'仅本地',p.enabled?'ok':''),...(p.automatic?[badge('自动同步','ok')]:[])));
+if(p.course){card.append(el('p','课程视频主题含本机资料路径，暂不支持同步。','small'));topics.append(card);continue;}
+card.append(button(p.enabled?'关闭同步':'开启此主题同步',async()=>{
+if(!p.enabled&&!confirm('确认仅同步这个个人学习主题的文字和问答？资料默认不发送。'))return;
+await api('project',{slug:p.slug,enabled:!p.enabled,confirm:true});message(p.enabled?'已关闭：未来不再导出或合并这个主题。已发出的包不会被撤回。':'已开启该主题；尚未生成同步包。');
+},p.enabled===false));
+if(p.enabled){
+const f=itemsBox(p.attachments,p.selected);card.append(el('p','独立附件白名单（没有勾选的资料不会发出）','small'),f.box,
+row(button('保存附件选择',async()=>{await api('project',{slug:p.slug,enabled:true,attachments:f.selected(),confirm:true});message('附件白名单已保存。');}),
+button('生成同步包',async()=>{const r=await api('export',{slug:p.slug,confirm:true});message(r.unchanged?'内容与上次导出相同，复用已验证包。':'本地同步包已生成，尚未证明对端收到：'+short(r.id));},true,!valid),
+button('重新生成包',async()=>{const r=await api('export',{slug:p.slug,confirm:true,force:true});message('已生成新包 '+short(r.id)+'；正常接收可去重。');},false,!valid)));
+}
+if(p.enabled){
+const knownPeers=[...new Set([...state.receipts.filter(x=>x.slug===p.slug&&x.result!=='copied-local').map(x=>x.receiver),...state.imports.filter(x=>x.slug===p.slug&&x.status!=='copied-local').map(x=>x.sender)])].filter(Boolean);
+const autoBox=el('div',undefined,'panel');
+autoBox.append(row(badge(p.automatic?'自动同步已启用':'自动同步未启用',p.automatic?'ok':''),el('span',p.autoStatus?.message||'首次在两台设备手工交换并合并该目标，再绑定可信对端。','small')));
+const peer=el('input');peer.type='text';peer.placeholder='完整对端应用设备 ID（与另一台页面核对）';peer.value=p.automatic?.peer||(knownPeers.length===1?knownPeers[0]:'');peer.spellcheck=false;
+const all=new Map([...p.attachments,...state.inbox.filter(x=>x.knownSlug===p.slug).flatMap(x=>x.attachments)].map(x=>[x.path,x]));
+const received=itemsBox([...all.values()],p.automatic?.attachments||[]);
+autoBox.append(el('p','可信对端 ID（不是 Syncthing 设备 ID）','small'),peer,el('p','自动接收附件白名单（独立于发送选项；默认不接收附件）','small'),received.box);
+autoBox.append(row(button(p.automatic?'保存自动同步设置':'启用后台自动同步',async()=>{
+if(!confirm('确认与另一台自己的设备核对了完整应用设备 ID，并允许本目标自动生成和接收变化；不会接收陌生目标。'))return;
+await api('automatic',{slug:p.slug,enabled:true,peer:peer.value.trim(),attachments:received.selected(),confirm:true});message('自动同步已启用；服务运行时每15秒检查，等待稳定后发送。');
+},true,!valid),button('关闭自动同步',async()=>{await api('automatic',{slug:p.slug,enabled:false});message('自动发送和接收已停止；已传副本不会收回。');},false,!p.automatic)));
+card.append(autoBox);
+}
+if(p.lastExport){const line=row(badge('本地已导出 '+short(p.lastExport.id),'ok'),el('span',when(p.lastExport.at),'small'));card.append(line);const rc=state.receipts.filter(x=>x.package===p.lastExport.id);card.append(el('p',rc.length?'已有匹配接收回执：'+rc.map(x=>short(x.receiver)+' '+x.result).join('；'):'尚无匹配的对端接收回执。','small'));}
+topics.append(card);
+}
+const inbox=$('inbox');inbox.replaceChildren();
+if(state.invalid||state.truncated)inbox.append(el('div','部分包未通过验证或超出本次扫描范围：损坏/不合规 '+state.invalid+(state.truncated?'；目录积累过多包，请先整理记录。':''),'notice'));
+if(!state.inbox.length)empty(inbox,'没有等待接收的已验证同步包。');
+for(const p of state.inbox){
+const c=el('article',undefined,'card');c.dataset.package=p.id;
+c.append(el('h3',p.title),row(badge('完整性已验证','ok'),el('span','来源 '+short(p.sender)+' · '+when(p.at)+' · '+p.items+' 项','small')));
+if(p.knownSlug)c.append(el('p',p.knownEnabled?'已有同一同步目标，接收后合并。':'该目标本机未开启同步；可仅保存本地副本。','small'));
+const f=itemsBox(p.attachments);c.append(el('p','选择要接收的附件（默认不接收；不会自动加入本机发出白名单）','small'),f.box);
+for(const mode of ['merge','copy']){
+const name=mode==='merge'?'接收并加入同步':'仅保存为本地副本';
+c.append(button(name,async()=>{
+if(!confirm('确认接收此包并仅复制勾选的附件？仅接受自己已配对设备的包。'))return;
+const r=await api('import',{id:p.id,mode,attachments:f.selected(),confirm:true});message('接收已验证：'+r.status+(r.conflicts?.length?'，'+r.conflicts.length+' 项冲突已保留。':'')+' 本机目标 '+r.slug);
+},mode==='merge',!valid||(mode==='merge'&&p.knownSlug&&!p.knownEnabled)));
+}
+inbox.append(c);
+}
+const conflicts=$('conflicts');conflicts.replaceChildren();
+if(!state.conflicts.length)empty(conflicts,'没有冲突。');
+for(const c of state.conflicts){
+const box=el('article',undefined,'card');box.dataset.conflict=c.id;box.append(row(badge(c.status==='open'?'待处理':'已保留',c.status==='open'?'warn':'ok'),el('span',c.slug+' · '+when(c.at),'small')),el('p',c.paths.join('；'),'code'));
+if(c.status==='open')box.append(row(button('另存远端完整本地副本',async()=>{const r=await api('conflict',{id:c.id,action:'copy',confirm:true});message('已另存 '+r.copySlug+'，原主题未覆盖。');},true),button('仅存档远端（保留本机）',async()=>{await api('conflict',{id:c.id,action:'archive',confirm:true});message('远端冲突包已保留在本机，不覆盖原内容。');})));
+else if(c.copySlug){const a=el('a','查看远端本地副本');a.href='/'+encodeURIComponent(c.copySlug)+'/';box.append(a);}
+conflicts.append(box);
+}
+const receipts=$('receipts');receipts.replaceChildren();
+if(!state.receipts.length)empty(receipts,'尚无匹配的对端接收回执。');
+for(const r of state.receipts.slice(-30).reverse())receipts.append(row(badge('对端回执已校验','ok'),el('span',r.slug+' · '+short(r.package)+' · '+short(r.receiver)+' · '+r.result+' · '+when(r.at),'small')));
+const imports=$('imports');imports.replaceChildren();
+for(const r of state.imports.slice(-30).reverse())imports.append(row(badge('本机已验证接收','ok'),el('span',r.slug+' · '+r.status+' · '+when(r.at),'small')));
+}
+async function refresh(announce=true){state=await api('status');render();if(announce)message('已读取本机状态和传输目录清单；未查询设备在线状态。');}
+$('configure').addEventListener('click',()=>action(async()=>{if(!$('transport-confirm').checked)throw new Error('请先确认这是自己的专用目录。');await api('config',{dir:$('transport').value.trim(),confirm:true});$('transport-confirm').checked=false;message('专用传输目录已保存；请在 Syncthing 中配对设备并分享此目录。');}));
+$('refresh').addEventListener('click',()=>action(()=>refresh()));
+refresh(false).catch(e=>message(e.message,true));
+// Update compact live status without resetting checkbox selections or text inputs.
+setInterval(async()=>{if(busy||document.hidden)return;try{
+const x=await api('status'),active=x.topics.filter(p=>p.automatic),open=x.conflicts.filter(c=>c.status==='open').length;
+$('auto-summary').textContent=active.length?'自动同步目标 '+active.length+' 个；待收包 '+x.inbox.length+'；待处理冲突 '+open+'。'+active.map(p=>p.title+'：'+(p.autoStatus?.message||'等待首次检查')).join('；'):'自动同步未启用。';
+}catch{}},15000);
+})();
+</script></body></html>

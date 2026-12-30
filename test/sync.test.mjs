@@ -135,3 +135,45 @@ test('明确仅导入本地副本；发出凭据/日志或其他目录均不可�
   assert.equal(r.status,'copied-local');assert.equal(f.B.status().topics.find(x=>x.slug===r.slug).enabled,false);assert.throws(()=>send(f.B,r.slug),SyncError);
   assert.ok(!JSON.stringify(read(pkt(f,e.id))).includes('SECRET_'));
 });
+
+
+test('自动同步需可信同项目和显式确认，双向增量、附件白名单、并发和关闭',()=>{
+ const f=fixture(),d=project(f.a,'topic-a');project(f.a,'private-local');cfg(f);on(f.A,'topic-a');
+ fs.mkdirSync(path.join(d,'files'));fs.writeFileSync(path.join(d,'files','safe.md'),'safe');fs.writeFileSync(path.join(d,'files','extra.md'),'excluded');
+ on(f.A,'topic-a',['files/safe.md']);
+ const seed=send(f.A,'topic-a'),b=recv(f.B,seed.id,['files/safe.md']).slug;
+ const peerA=f.A.status().deviceId,peerB=f.B.status().deviceId;
+ assert.throws(()=>f.A.autoSettings({slug:'topic-a',enabled:true,peer:randomUUID(),confirm:true}),SyncError);
+ assert.throws(()=>f.A.autoSettings({slug:'topic-a',enabled:true,peer:peerB,confirm:false}),SyncError);
+ f.A.autoSettings({slug:'topic-a',enabled:true,peer:peerB,attachments:[],confirm:true});
+ f.B.autoSettings({slug:b,enabled:true,peer:peerA,attachments:['files/safe.md'],confirm:true});
+ const tick=()=>{f.A.autoTick();f.B.autoTick();};
+ for(let i=0;i<4;i++)tick();
+ qa(f.a,'topic-a','a2','A addition');qa(f.b,b,'b2','B addition');fs.writeFileSync(path.join(d,'files','safe.md'),'new safe');
+ for(let i=0;i<8;i++)tick();
+ assert.equal(qtext(f.b,b,'a2'),'A addition');assert.equal(qtext(f.a,'topic-a','b2'),'B addition');
+ assert.equal(fs.readFileSync(path.join(f.b,b,'files','safe.md'),'utf8'),'new safe');
+ assert.equal(fs.existsSync(path.join(f.b,b,'files','extra.md')),false);
+ assert.ok(!f.B.status().topics.some(x=>x.slug==='private-local'));
+ qa(f.a,'topic-a','q1','concurrent A');qa(f.b,b,'q1','concurrent B');
+ for(let i=0;i<8;i++)tick();
+ assert.equal(qtext(f.a,'topic-a'),'concurrent A');assert.equal(qtext(f.b,b),'concurrent B');
+ assert.ok(f.A.status().conflicts.some(x=>x.status==='open'));assert.ok(f.B.status().conflicts.some(x=>x.status==='open'));
+ f.B.projectSettings({slug:b,enabled:false});assert.equal(f.B.status().topics.find(x=>x.slug===b).automatic,null);
+ qa(f.a,'topic-a','a3','post disable');qa(f.b,b,'b3','post disable');
+ for(let i=0;i<5;i++)tick();
+ assert.equal(fs.existsSync(path.join(f.b,b,'data','qa','a3.json')),false);assert.equal(fs.existsSync(path.join(f.a,'topic-a','data','qa','b3.json')),false);
+});
+
+test('后台模式不会自动接收陌生项目，切换目录取消已有信任绑定',()=>{
+ const f=fixture();project(f.a,'topic-a');cfg(f);on(f.A,'topic-a');
+ const seed=send(f.A,'topic-a'),b=recv(f.B,seed.id).slug;
+ f.B.autoSettings({slug:b,enabled:true,peer:f.A.status().deviceId,confirm:true});
+ project(f.a,'other');on(f.A,'other');send(f.A,'other');
+ for(let i=0;i<4;i++)f.B.autoTick();
+ assert.ok(!f.B.status().topics.some(x=>x.slug==='other'));assert.ok(f.B.status().inbox.some(x=>!x.knownSlug));
+ const next=path.join(f.base,'new-transport');fs.mkdirSync(next);
+ f.B.configure({dir:next,confirm:true});assert.equal(f.B.status().topics.find(x=>x.slug===b).automatic,null);
+ fs.mkdirSync(path.join(next,'vl-pkg-'+randomUUID()+'.json'));
+ assert.throws(()=>f.B.configure({dir:next,confirm:true}),SyncError);
+});

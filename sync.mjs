@@ -8,13 +8,13 @@ const QA=/^[A-Za-z0-9_-]{1,80}$/;
 const goodSlug=s=>typeof s==='string'&&SLUG.test(s)&&!['constructor','prototype'].includes(s);
 const HEX=/^[a-f0-9]{64}$/;
 const ATT=/\.(md|txt|csv|json|png|jpe?g|webp|gif|pdf)$/i;
-const SENSITIVE_NAME=/(?:^|[._-])(?:credentials?|secrets?|tokens?|passwords?|auth|id_rsa|privatekey|api[-_]?key)(?:[._-]|$)/i;
+const SENSITIVE_NAME=/(?:^|[._-])(?:credentials?|secrets?|tokens?|passwords?|auth|id_rsa|id_ed25519|privatekey|logs?|profile|settings|keyring|keystore|api[-_]?key)(?:[._-]|$)/i;
 const DANGER=/(?:(?:^|[\s"'(=:])[A-Za-z]:[\\/]|file:\/\/|\\\\[^\s\\]+\\|(?:^|[\s"'(=])\/(?:Users|home|etc|var|tmp|mnt|Volumes|private|root|opt|srv)\/|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|\bsk-[A-Za-z0-9_-]{18,}|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|\bBearer\s+[A-Za-z0-9_.-]{16,}|(?:password|secret|auth_token|access_token|client_secret|api[_ -]?key|密码)\s*[:=：]\s*["']?[^\s"'<>]{10,}|https?:\/\/(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|localhost(?::|\/)|169\.254\.))/i;
 const BAD_KEY=/^(?:__proto__|constructor|prototype|password|secret|token|access_token|refresh_token|client_secret|api_key|authorization|cookie|credential|localPath|absolutePath|video|raw)$/i;
 const TOPIC_FIELDS=['title','scope','brief','starters'];
 const QA_FIELDS=['id','at','q','thread','anchor','retell','near','color','blocks','interrupted','marks','qmarks'];
 const MAX_ITEM=4*1024*1024,MAX_TOTAL=12*1024*1024,MAX_PACKET=18*1024*1024,MAX_ITEMS=500,MAX_SCAN=300,MAX_ANCESTORS=96;
-const PKG_RE=/^vl-pkg-([0-9a-f-]+)\.json$/i, ACK_RE=/^vl-ack-([0-9a-f-]+)\.json$/i;
+const PKG_RE=/^vl-pkg-([0-9a-f-]{36})\.json$/i, ACK_RE=/^vl-ack-([0-9a-f]{32})\.json$/i;
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const jsonBytes=x=>Buffer.from(JSON.stringify(x),'utf8');
 const plain=x=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.getPrototypeOf(x)===Object.prototype;
@@ -229,6 +229,12 @@ export function createSync(root,{repo=process.cwd(),learner='学习者未提供�
     ensure(path.isAbsolute(s.transport)&&!same(p,path.parse(p).root)&&!within(p,root)&&!within(root,p)&&!within(p,repo)&&!within(repo,p)&&!/(?:^|[\\/])\.(?:codex|git|ssh|claude)(?:[\\/]|$)/i.test(p)&&!/^\\\\/.test(p),'unsafe_path','传输目录必须是项目、资料和账号配置之外的本机独立普通文件夹。');
     verifyDir(p);
     const allowed = n => PKG_RE.test(n)||ACK_RE.test(n)||/^\.vl-tmp-[0-9a-f-]+$/i.test(n)||['.stfolder','.stignore','.stversions'].includes(n)||/^\.syncthing\.vl-(?:pkg|ack)-[0-9a-f-]+\.json\.tmp$/i.test(n);
+    for(const n of fs.readdirSync(p)){
+      ensure(allowed(n),'transport_contents','传输目录含非同步文件，请使用专用目录。');
+      const f=path.join(p,n);
+      const st=fs.lstatSync(f);
+      ensure(!st.isSymbolicLink()&&(['.stfolder','.stversions'].includes(n)?st.isDirectory():st.isFile()),'unsafe_path','传输目录含不安全文件类型。');
+    }
     ensure(fs.readdirSync(p).every(allowed),'transport_contents','传输目录含其他文件，不是专用目录。为避免误共享，请改用单独的空目录。');
     return p;
   }
@@ -240,7 +246,11 @@ export function createSync(root,{repo=process.cwd(),learner='学习者未提供�
   }
   function configure({dir,confirm}={}){
     ensure(confirm===true&&typeof dir==='string'&&path.isAbsolute(dir),'consent','请明确确认专用目录只用于自己的两台设备。');
-    return mutate(s=>{s.transport=path.resolve(dir);transport(s);save(s);return{configured:true};});
+    return mutate(s=>{const next=path.resolve(dir),changed=!s.transport||!same(s.transport,next);
+      s.transport=next;const folder=transport(s);
+      for(const name of fs.readdirSync(folder).filter(n=>PKG_RE.test(n)))verifiedBundle(path.join(folder,name));
+      if(changed)for(const p of Object.values(s.projects))delete p.automatic;
+      save(s);return{configured:true};});
   }
   function projectSettings({slug,enabled,attachments,confirm}={}){
     const d=proj(slug);
@@ -256,7 +266,7 @@ export function createSync(root,{repo=process.cwd(),learner='学习者未提供�
         ensure(attachments.every(x=>avail.has(x)),'attachment','只允许选择列表中支持的现有附件。');
         p.attachments=[...new Set(attachments)].sort();
       }
-      p.enabled=enabled;save(s);
+      p.enabled=enabled;if(!enabled)delete p.automatic;save(s);
       return{enabled:p.enabled,attachments:p.attachments};
     });
   }
@@ -428,6 +438,67 @@ export function createSync(root,{repo=process.cwd(),learner='学习者未提供�
       c.status=action==='copy'?'copied':'archived';save(s);return c;
     });
   }
+  const autoResults=new Map(),stable=new Map(),summaryCache=new Map();
+  // Cache display metadata only. receiveProject and exportProject independently
+  // revalidate complete bytes; cached metadata never authorizes a write.
+  function displayPacket(file){
+    ensure(regular(file),'missing','同步包不存在。');
+    const t=fs.statSync(file),sig=[t.size,t.mtimeMs,t.ctimeMs].join(':');
+    const cached=summaryCache.get(file);
+    if(cached?.sig===sig)return cached.value;
+    const v=verifiedBundle(file),value={body:{id:v.body.id,project:v.body.project,sender:v.body.sender,at:v.body.at},digest:v.packet.digest,title:v.topic.title,count:v.items.length,attachments:v.items.filter(i=>validAttachment(i.path)).map(i=>({path:i.path,size:i.size}))};
+    if(summaryCache.size>=MAX_SCAN*2)summaryCache.clear();
+    summaryCache.set(file,{sig,value});return value;
+  }
+  function autoSettings({slug,enabled,peer,attachments=[],confirm}={}){
+    const d=proj(slug);
+    return mutate(s=>{
+      const p=entry(s,slug);ensure(p?.enabled,'local_only','请先允许这个目标同步。');
+      ensure(typeof enabled==='boolean','settings','请选择是否自动同步。');
+      if(!enabled){delete p.automatic;stable.delete(slug);autoResults.delete(slug);save(s);return{enabled:false};}
+      ensure(confirm===true&&UUID.test(String(peer))&&peer!==s.deviceId,'consent','请确认可信对端完整应用设备 ID。');
+      transport(s);
+      const knownImport=Object.values(s.applied).some(x=>x.slug===slug&&x.sender===peer&&['applied','conflict'].includes(x.status));
+      // A receipt proves package/hash matching, not a cryptographically authenticated
+      // identity; user explicitly compares full device IDs on trusted devices.
+      const st=status();
+      const knownReceipt=st.receipts.some(x=>x.slug===slug&&x.receiver===peer&&['applied','conflict'].includes(x.result));
+      ensure(knownImport||knownReceipt,'peer','请先在两台设备手工交换并合并一次该目标，再核对并绑定对端 ID。');
+      ensure(Array.isArray(attachments)&&attachments.length<=200&&attachments.every(validAttachment),'attachment','自动接收附件路径无效。');
+      const available=new Set([...attachmentList(d).map(x=>x.path),...st.inbox.filter(x=>x.knownSlug===slug&&x.sender===peer).flatMap(x=>x.attachments.map(a=>a.path))]);
+      ensure(attachments.every(x=>available.has(x)),'attachment','仅能选择已看到的附件名称。');
+      p.automatic={peer,attachments:[...new Set(attachments)].sort()};stable.delete(slug);save(s);return{enabled:true,peer};
+    });
+  }
+  function autoTick(){
+    const s=state();if(!s||!s.transport)return;
+    const active=Object.entries(s.projects).filter(([slug,p])=>p.enabled&&p.automatic&&UUID.test(p.automatic.peer));
+    if(!active.length)return;
+    // One bounded polling pass. The service schedules this on a background timer;
+    // no watchers, model calls or network operations. Two stable scans before sending.
+    const st=status();if(st.transportError){for(const [slug] of active)autoResults.set(slug,{state:'error',message:st.transportError,at:new Date().toISOString()});return;}
+    for(const [slug,p] of active){
+      const mark=(state,message)=>autoResults.set(slug,{state,message,at:new Date().toISOString()});
+      try{
+        if(busy(slug)){stable.delete(slug);mark('busy','学习任务进行中，等待空闲。');continue;}
+        const d=proj(slug);
+        const rels=['topic.json',...p.attachments];
+        const q=path.join(d,'data','qa');
+        if(fs.existsSync(q)){verifyDir(path.join(d,'data'));verifyDir(q);rels.push(...fs.readdirSync(q).filter(n=>n.endsWith('.json')&&QA.test(n.slice(0,-5))).sort().map(n=>'data/qa/'+n));}
+        ensure(rels.length<=MAX_ITEMS,'too_large','文件数量超过同步上限。');
+        const fingerprint=hash(jsonBytes(rels.map(rel=>{const f=fileFor(d,rel);const x=fs.statSync(f);return[rel,x.size,x.mtimeMs];})));
+        const prior=stable.get(slug);stable.set(slug,fingerprint);
+        if(prior!==fingerprint){mark('settling','检测到变化，等待稳定后同步。');continue;}
+        const e=exportProject({slug,confirm:true});
+        let n=0,conflicts=0;
+        for(const packet of st.inbox.filter(x=>x.knownSlug===slug&&x.knownEnabled&&x.sender===p.automatic.peer).slice(0,10)){
+          const r=receiveProject({id:packet.id,mode:'merge',attachments:packet.attachments.filter(x=>p.automatic.attachments.includes(x.path)).map(x=>x.path),confirm:true});
+          n++;if(r.status==='conflict')conflicts++;
+        }
+        mark(conflicts?'conflict':'ready',conflicts?'有冲突，双方内容已保留。':n?'已接收 '+n+' 个变化包。':e.unchanged?'无新增变化，等待对端。':'本地变化已生成，等待对端接收。');
+      }catch(e){mark('error',e instanceof SyncError?e.message:'自动同步暂缓，请检查项目和传输目录。');}
+    }
+  }
   function status(){
     const s=state();
     const topics=[];
@@ -436,22 +507,23 @@ export function createSync(root,{repo=process.cwd(),learner='学习者未提供�
       try{
         verifyDir(d);if(!fs.existsSync(path.join(d,'topic.json')))continue;
         const t=readObj(path.join(d,'topic.json')),p=s&&Object.hasOwn(s.projects,slug)?s.projects[slug]:null,last=p?.lastExport?s.exports[p.lastExport]:null;
-        topics.push({slug,title:String(t.title||slug),course:!!t.course,enabled:!!p?.enabled,selected:p?.attachments||[],attachments:p?.enabled?attachmentList(d):[],lastExport:last?{id:last.id,at:last.at}:null});
+        topics.push({slug,title:String(t.title||slug),course:!!t.course,enabled:!!p?.enabled,selected:p?.attachments||[],attachments:p?.enabled?attachmentList(d):[],automatic:p?.automatic||null,autoStatus:autoResults.get(slug)||null,lastExport:last?{id:last.id,at:last.at}:null});
       }catch{continue;}
     }
     let inbox=[],invalid=0,receipts=[],transportError=null,truncated=false;
     if(s?.transport){
       try{
-        const dir=transport(s),names=fs.readdirSync(dir).sort(),pkg=names.filter(n=>PKG_RE.test(n)),acks=names.filter(n=>ACK_RE.test(n));
+        const dir=transport(s),names=fs.readdirSync(dir),byMtime=(a,b)=>fs.statSync(path.join(dir,a)).mtimeMs-fs.statSync(path.join(dir,b)).mtimeMs;
+        const pkg=names.filter(n=>PKG_RE.test(n)).sort(byMtime),acks=names.filter(n=>ACK_RE.test(n)).sort(byMtime);
         truncated=pkg.length>MAX_SCAN||acks.length>MAX_SCAN;
         for(const name of pkg.slice(-MAX_SCAN)){
           try{
-            const v=verifiedBundle(path.join(dir,name));
+            const v=displayPacket(path.join(dir,name));
             const existing=s.applied[v.body.id];
-            if(existing&&existing.digest!==v.packet.digest){invalid++;continue;}
+            if(existing&&existing.digest!==v.digest){invalid++;continue;}
             if(v.body.sender===s.deviceId||existing)continue;
             const known=Object.entries(s.projects).find(([k,p])=>p.id===v.body.project);
-            inbox.push({id:v.body.id,title:v.topic.title,sender:v.body.sender,at:v.body.at,knownSlug:known?.[0]||null,knownEnabled:!!known?.[1]?.enabled,items:v.items.length,attachments:v.items.filter(i=>validAttachment(i.path)).map(i=>({path:i.path,size:i.size}))});
+            inbox.push({id:v.body.id,title:v.title,sender:v.body.sender,at:v.body.at,knownSlug:known?.[0]||null,knownEnabled:!!known?.[1]?.enabled&&fs.existsSync(path.join(root,known[0],'topic.json')),items:v.count,attachments:v.attachments});
           }catch{invalid++;}
         }
         for(const name of acks.slice(-MAX_SCAN)){
@@ -459,7 +531,7 @@ export function createSync(root,{repo=process.cwd(),learner='学习者未提供�
         }
       }catch(e){transportError=e instanceof SyncError?e.message:'无法读取专用传输目录。';}
     }
-    return{deviceId:s?.deviceId||null,transport:s?.transport||null,transportError,connection:'unverified',topics,inbox:inbox.sort((a,b)=>a.at.localeCompare(b.at)),invalid,truncated,receipts,conflicts:Object.values(s?.conflicts||{}),imports:Object.values(s?.applied||{}).map(x=>({slug:x.slug,status:x.status,at:x.at}))};
+    return{deviceId:s?.deviceId||null,transport:s?.transport||null,transportError,connection:'unverified',topics,inbox:inbox.sort((a,b)=>a.at.localeCompare(b.at)),invalid,truncated,receipts,conflicts:Object.values(s?.conflicts||{}),imports:Object.values(s?.applied||{}).map(x=>({slug:x.slug,status:x.status,at:x.at,sender:x.sender}))};
   }
-  return{configure,projectSettings,exportProject,receiveProject,resolveConflict,status};
+  return{configure,projectSettings,exportProject,receiveProject,resolveConflict,autoSettings,autoTick,status};
 }

@@ -17,6 +17,7 @@ import { openBrowser } from './platform.mjs';
 import { startCodex } from './codex-agent.mjs';
 import { startAppServer } from './app-server-agent.mjs';
 import { createHash } from 'node:crypto';
+import { createSync, SyncError } from './sync.mjs';
 import { fileURLToPath } from 'node:url';
 import { HERE, SLUG, embed, renderTopic, codeRev, listTopics, listModels } from './render.mjs';
 
@@ -37,7 +38,7 @@ const APP = 'vibe-learning-codex';
 // 独立服务标识：不停止上游版本的服务
 let stopping = false;
 // 服务自己的代码改过，打开时就重启服务
-const CODE = String(Math.max(...['serve.mjs', 'render.mjs', 'platform.mjs', 'codex-agent.mjs', 'app-server-agent.mjs', 'app-server-home.mjs'].map((f) => fs.statSync(path.join(HERE, f)).mtimeMs)));
+const CODE = String(Math.max(...['serve.mjs', 'render.mjs', 'platform.mjs', 'codex-agent.mjs', 'app-server-agent.mjs', 'app-server-home.mjs', 'sync.mjs'].map((f) => fs.statSync(path.join(HERE, f)).mtimeMs)));
 
 const COLS = ['qa'];
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
@@ -45,6 +46,7 @@ const MAX_BODY = 1 << 20;
 const MAX_FILE = 512 * 1024;
 // 学习者是谁：数据目录下 profile.json 的 learner；没写就用这个
 const DEFAULT_LEARNER = '没有特别说明。当他从零学起：讲真概念、真术语，每个术语紧跟一句大白话；图上的字写成完整的话，不用暗号式的缩写。';
+const SYNC=createSync(ROOT,{repo:HERE,learner:()=>learner(),busy:slug=>!!RUNS.get(path.join(ROOT,slug))?.size});
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let activeServer;
@@ -116,6 +118,7 @@ async function stop(quiet) {
 
 // ---------- 服务 ----------
 function serve() {
+  const syncTimer=setInterval(()=>{try{SYNC.autoTick();}catch{}},15000);syncTimer.unref();
   const server = http.createServer((req, res) => {
     handle(req, res).catch((e) => {
       console.error(new Date().toISOString(), e);
@@ -158,6 +161,16 @@ async function handle(req, res) {
 
   // 首页：学过的项目，和开新项目的输入框
   if (!parts.length) return html(res, homePage());
+  if (req.method==='GET'&&parts[0]==='_sync'&&parts.length===1) return html(res,fs.readFileSync(path.join(HERE,'sync.html'),'utf8'));
+  if(parts[0]==='api'&&parts[1]==='sync'&&parts.length===3){
+    try{
+      if(req.method==='GET'&&parts[2]==='status')return json(res,200,SYNC.status());
+      const handlers={config:SYNC.configure,project:SYNC.projectSettings,export:SYNC.exportProject,import:SYNC.receiveProject,conflict:SYNC.resolveConflict,automatic:SYNC.autoSettings};
+      if(req.method!=='POST'||!Object.hasOwn(handlers,parts[2]))return json(res,404,{error:'not_found'});
+      const body=await readBody(req,res);if(body===undefined)return;
+      return json(res,200,handlers[parts[2]](body));
+    }catch(e){if(e instanceof SyncError)return json(res,409,{error:e.code,message:e.message});throw e;}
+  }
   // 一门课的页：这门课的每一集。项目名里没有下划线，不会撞上
   if (parts[0] === '_course' && parts.length === 2 && req.method === 'GET') {
     if (!url.pathname.endsWith('/')) { res.writeHead(302, { Location: url.pathname + '/' }); return res.end(); }
