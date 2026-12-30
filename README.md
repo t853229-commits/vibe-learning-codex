@@ -1,109 +1,60 @@
-# Vibe Learning
+# Vibe Learning · Codex 版（Windows 预览）
 
-想学什么，写一句话。AI 回答你的时候，会一边讲一边把背后的道理画成一张图：有哪几样东西、它们怎么连、背后是哪条规律。看懂了图，你就能自己往下推。
+输入一个想学的问题，AI 将解释写成文字与逐步图解；选中难懂的段落追问、复述纠错，再把理解积累为自己的知识地图。
 
-本地适配版可在 Windows 和 Mac 上运行，使用你自己的 Claude Code。
+本分支基于 [Tasihi89 原版](https://github.com/Tasihi89/vibe-learning) 和 [chimestone Windows 适配版](https://github.com/chimestone/vibe-learning)。原作者、改编贡献者及其历史保留，项目仍是 MIT License。第三方库的许可证保留在 `vendor/`。这是独立社区改编，不是 OpenAI 官方产品。
 
-## Windows 本地版
+## Windows 快速开始
 
-[下载 Windows 源码包（ZIP）](https://github.com/chimestone/vibe-learning/raw/refs/heads/main/dist/vibe-learning-Windows.zip) · [SHA-256 校验值](dist/SHA256SUMS.txt)
+1. 已安装 Node.js 18+ 和 [官方 Codex CLI](https://learn.chatgpt.com/docs/cli)。
+2. 在终端检查 `codex --version` 和 `codex login status`。尚未登录时运行 `codex login`，按正常流程登录自己的 ChatGPT 账户。不会读取或复制你的登录凭据。注意本工具会消耗实际 Codex 使用额度；如果使用独立 API 登录则可能产生 API 费用。
+3. 解压或克隆本仓库（`git clone https://github.com/t853229-commits/vibe-learning-codex.git`），进入目录，先执行：
 
-解压后按照下面的步骤安装，需要本机已安装 Node.js 和 Claude Code。
+    node setup.mjs
 
-需要已安装 Node.js 18+、Claude Code，并在终端完成 `claude auth login`。不需要 WSL 或管理员权限。
+   本地入口生成项目快捷方式，不需要管理员权限，也不会修改 PowerShell 执行策略。
+4. 双击项目中的 **Vibe Learning Codex.lnk**（如需桌面快捷方式，安装前设置 VIBE_LEARNING_DESKTOP 为桌面实际目录）。默认浏览器打开 http://127.0.0.1:4188/。
 
-在 PowerShell 中进入本项目目录，运行：
+也可以直接在此目录中运行：
 
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
-```
+    $env:VIBE_LEARNING_HOME = Join-Path $PWD 'data-codex'
+    node serve.mjs
 
-双击项目目录里的 **Vibe Learning.lnk** 打开，服务在后台运行。需要桌面快捷方式时，安装命令加 `-DesktopShortcut`；仅生成入口、不打开页面时加 `-NoOpen`。默认学习记录放在本项目的 `data/`，不会上传到代码仓库。已有学习记录时，先将环境变量 `VIBE_LEARNING_HOME` 指向原数据目录再安装。
+学习记录保存在本项目的 `data-codex/`（Windows 默认）或非 Windows 的 `~/.vibe-learning-codex/`；它们不进入 Git。你可以选择其他目录。旧 Claude 版数据不要直接混用，先备份再按需复制。
 
-停止本地版：
+## 模型和权限
 
-```powershell
-$env:VIBE_LEARNING_HOME = Join-Path $PWD 'data'
-node serve.mjs stop
-```
+安装/启动前可设置下列环境变量（安装脚本生成的入口保留显式参数）：
 
-端口默认为 `4178`，安装前可用 `VIBE_LEARNING_PORT` 修改；找不到 Claude 时，用 `VIBE_LEARNING_CLAUDE` 指定 `claude.exe` 完整路径。支持原生安装和标准 npm 安装。默认请求 Opus 档位，沿用 Claude Code 现有的模型映射和登录/计费配置。此适配未接入 Codex 后端，也不自动注册全局 skill。
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| VIBE_LEARNING_MODEL | Codex 默认 | 可手工指定账号支持的模型 ID，不硬编码模型 |
+| VIBE_LEARNING_EFFORT | medium | low / medium / high / xhigh |
+| VIBE_LEARNING_CODEX | 从 PATH 查找 | 指向官方可执行文件 codex.exe |
+| VIBE_LEARNING_PORT | 4188 | 端口冲突时选不同端口 |
+| VIBE_LEARNING_HOME | 如上 | 数据目录 |
+| VIBE_LEARNING_WEB_SEARCH | disabled | 可明确设为 cached；纯回答模式不搜索 |
 
-验证：`npm test` 检查 Windows 启停和问答接口；`node check.mjs <学习项目目录>` 检查页面交互，自动寻找 Chrome/Edge，也可以通过 `CHROME` 指定。`e2e.mjs` 会调用真实 Claude，消耗额度。下文的原始安装步骤仅适用于 Mac。
+**安全默认**：服务只监听 127.0.0.1。使用每次新建的临时工作目录、`codex exec --json --ephemeral --ignore-user-config --sandbox read-only`；关闭 shell、统一执行、apps、plugins 和自动审批，默认关闭联网搜索。不自动授权任何文件读取或写入；学习材料通过网页发给模型。用户选择旧版的本机路径不会授权 Codex 打开它。生成模型答案不等同离线推理，提示词和提供的资料会发送给所配置的模型服务；请勿填入敏感数据。
 
-如果沿用的模型映射在 high 思考强度下迟迟不返回，可在安装前设置 `$env:VIBE_LEARNING_EFFORT = 'low'` 再运行安装脚本；启动入口会记住此选项。默认仍为上游的 high，降低强度可能影响复杂问题的回答质量。
+**流式限制**：保留浏览器 NDJSON 接口与分步图形/追问/复述。本预览通过 CLI 的 `item.completed` 向网页传送已完成的回答，并转发状态；无法承诺 token 级逐字输出，不会假装真实流式。未来可在安全隔离验证通过后使用 Codex App Server 的文本增量事件。
 
-![首页：写一句想学的](docs/images/home.png)
+## 日常操作
 
-![一步步翻的图：每页出一个变化，讲它的话就画在旁边](docs/images/step.png)
+- 主页输入题目，等待 AI 生成图文；按「下一步」浏览图解。
+- 选中一段内容，点「问 AI」，旁边会生成备注卡，继续追问。
+- 用复述图标检查自己的理解、保存思维模型。
+- 停止服务：在项目目录设置与启动时相同的数据目录与端口，执行 `node serve.mjs stop`。
+- 更新：先备份学习数据，合并此分支发布的新版本，执行测试后重建快捷方式。不要运行上游的 Claude 安装脚本覆盖本分支。
 
-![翻到最后，整张图连起来](docs/images/answer.png)
+## Codex Skill
 
-## 能做什么
+仓库根目录含 `SKILL.md`。可以在此目录的 Codex 会话使用说明操作；若希望全局安装，先确认源码与权限，再按 [Codex Skills 文档](https://learn.chatgpt.com/docs/skills) 将源码作为独立 `vibe-learning-codex` 技能目录安装。无需全局安装就能使用网页。
 
-- **每个回答一张 AI 自己画的图**。图上写真名字（术语），每个跟一句大白话。讲的是有先后的事，图会一页一页翻：每页出一个变化，讲它的那句话就画在旁边，像老师在白板上边讲边画。
-- **哪段没看懂，选中它接着问**。问答挂在旁边的备注里，备注还能展开成一整页，里面再选中再问。
-- **记着你一路是怎么问下来的**。左边的目录、顶上的地图，重点的页可以标颜色。
-- **复述**：想看看自己是不是真懂了，用自己的话讲一遍。AI 把你讲的画出来，和正确的对比，改掉想错的地方。改好的图可以收进首页的「思维模型」。
-- **都在你自己的电脑上**：学习记录存在本机，提问用的是你自己的 Claude Code 登录和额度。
+## 测试
 
-## 安装
+- `npm test`：本地 CLI 替身与 Windows 启停、参数、HTTP 问答、保存、取消验证，不使用模型额度。
+- `node check.mjs <学习项目目录>`：Chrome/Edge 页面交互检查。
+- `node e2e.mjs <服务地址> <问题> <截图目录>`：真实问答，会消耗额度。请使用隔离数据目录。
 
-需要一台 Mac，装好并登录了 [Claude Code](https://claude.com/claude-code)。
-
-**方法一（推荐）**：打开 Claude Code，把这句话发给它：
-
-```
-帮我安装 Vibe Learning：https://github.com/Tasihi89/vibe-learning
-```
-
-一两分钟就装好。装好后浏览器会自己打开首页，桌面上多一个「Vibe Learning」图标，Claude 会告诉你怎么用。
-
-**方法二**：打开「终端」，粘贴这一行，按回车：
-
-```
-curl -fsSL https://raw.githubusercontent.com/Tasihi89/vibe-learning/main/install.sh | bash
-```
-
-### 给 Claude 看：帮用户安装时照这个做
-
-1. 在终端运行 `curl -fsSL https://raw.githubusercontent.com/Tasihi89/vibe-learning/main/install.sh | bash`。它会确认装了 Claude Code，把程序放到 `~/.claude/skills/vibe-learning/`（同时是一个 skill，以后用户打 `/vibe-learning` 就能用），没有 18 版以上的 Node 就下载一份只给它用的（放在 `~/.vibe-learning/_node/`），再在「应用程序」里做图标、桌面放快捷方式、打开首页。不需要管理员密码。
-2. 中途出错，照报错的话处理。多半是网络：上 GitHub 或 nodejs.org 要开代理的，请用户打开代理再运行一次。
-3. 跑完，把最后「装好了」那一段原样转告用户。
-
-## 怎么用
-
-- **打开**：点桌面上的「Vibe Learning」（「应用程序」里也有，可以拖到程序坞），或者在 Claude Code 里打 `/vibe-learning`。
-- **学**：在首页写一句想学的东西，按回车。有先后的事，图会分几页，点「下一步」往下翻。
-- **追问**：哪一段没看懂，用鼠标选中它，点「问 Claude」。
-- **复述**：鼠标移到回答上，点右上角的复述图标，用自己的话讲一遍。
-
-## 要知道的
-
-- **花的是你 Claude Code 的额度**。每个回答都用 Opus 认真想，一个回答一般要一两分钟，比平时聊天花得多。
-- **学习记录**存在 `~/.vibe-learning/`，只在你的电脑上。
-- **AI 能碰什么**：能上网查资料；只读得到每个学习项目自己的文件夹；只能往项目的 `files/` 里存东西；不能运行命令。想让它讲你电脑上的代码、软件，在 Claude Code 里说「让 Vibe Learning 能读我电脑上的文件」（会先跟你说清楚风险）。
-- 上游原版支持 Mac；本地分支的 Windows 用法见本文开头。页面和回答都是中文。
-
-## 更新和卸载
-
-- **更新**：在 Claude Code 里说「更新 Vibe Learning」，或者再运行一次上面那行安装命令。学习记录不动。
-- **卸载**：在 Claude Code 里说「卸载 Vibe Learning」。
-
-## 想用 Codex 或别的 AI
-
-现在只支持 Claude Code。整个程序只有一处在调用 Claude：`serve.mjs` 里的 `startAgent()`。想换成 Codex 或别的命令行 AI，把这个仓库交给你的 AI，让它先读 `AGENTS.md` 的「换成别的 AI」，照着改这一个函数就行。
-
-## 它是怎么运转的
-
-```
-浏览器里的页面  ⇄  serve.mjs（本机的小服务，127.0.0.1:4178）  ⇄  claude -p（你自己的 Claude Code）
-                         │
-                  ~/.vibe-learning/<项目>/：问答、资料
-```
-
-页面把问题和这一页的来龙去脉发给本机的小服务，小服务调用你电脑上的 Claude Code，回答边写边传回页面，页面边收边画。回答的格式和画图的规矩在 `answer-spec.md`，设计为什么是现在这样在 `docs/design.md`，改它之前先读 `AGENTS.md`。
-
-## 协议
-
-[MIT](LICENSE)。页面用到的开源库（marked、DOMPurify、KaTeX）和它们的协议见 [`vendor/`](vendor/README.md)。
+预览仅承诺 Windows 本地版经过验证；Mac/Linux 可尝试手动运行 `node serve.mjs`，未验证快捷方式或平台集成。原版历史文档和截图保留供参考，不代表本分支行为。详见 [Codex 移植与实测记录](docs/codex-port.md)。

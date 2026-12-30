@@ -1,73 +1,69 @@
-// 系统差异集中在这里；提示词始终走 stdin，不拼进 shell 命令。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 
-export function claudeCommand(env = process.env) {
+function isFile(f) { try { return fs.statSync(f).isFile(); } catch { return false; } }
+
+// npm's Windows shim launches JavaScript. Prefer the package's native binary so cancellation
+// reaches Codex directly; never pass the question or path through cmd.exe.
+export function codexCommand(env = process.env) {
   const win = process.platform === 'win32';
-  const override = env.VIBE_LEARNING_CLAUDE;
-  const dirs = (env.PATH || env.Path || '').split(path.delimiter);
-  const candidates = override ? [override] : dirs.flatMap(d => win
-    ? [path.join(d, 'claude.exe'), path.join(d, 'claude.cmd')]
-    : [path.join(d, 'claude')]);
-  if (!override && win) candidates.push(path.join(os.homedir(), '.local', 'bin', 'claude.exe'));
+  const override = env.VIBE_LEARNING_CODEX;
+  const dirs = (env.PATH || env.Path || '').split(path.delimiter).filter(Boolean);
+  if (win && env.APPDATA) dirs.push(path.join(env.APPDATA, 'npm'));
+  const candidates = override ? [path.resolve(override)] : dirs.flatMap(d => win
+    ? [path.join(d, 'codex.exe'), path.join(d, 'codex.cmd')]
+    : [path.join(d, 'codex')]);
   for (const file of candidates) {
-    try { if (!fs.statSync(file).isFile()) continue; } catch { continue; }
+    if (!isFile(file)) continue;
     if (win && /\.(cmd|bat)$/i.test(file)) {
-      // npm 的 Windows shim 不能直接 execFile，也不把带引号的参数交给 cmd.exe。
-      const cli = path.join(path.dirname(file), 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js');
-      if (fs.existsSync(cli)) return { file: process.execPath, args: [cli] };
+      const packageDir = path.join(path.dirname(file), 'node_modules', '@openai', 'codex');
+      const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+      const triple = arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc';
+      const vendor = path.join(packageDir, 'node_modules', '@openai', 'codex-win32-' + arch, 'vendor', triple, 'bin', 'codex.exe');
+      if (isFile(vendor)) return { file: vendor, args: [] };
+      const hoisted = path.join(path.dirname(file), 'node_modules', '@openai', 'codex-win32-' + arch, 'vendor', triple, 'bin', 'codex.exe');
+      if (isFile(hoisted)) return {file: hoisted, args: []};
+      const cli = path.join(packageDir, 'bin', 'codex.js');
+      // Useful for npm versions without a directly discoverable native binary.
+      if (isFile(cli)) return { file: process.execPath, args: [cli] };
       continue;
     }
-    return { file, args: [] };
+    if (!/\.(cmd|bat|ps1)$/i.test(file)) return { file, args: [] };
   }
-  const e = new Error('找不到可运行的 Claude Code。请安装原生版，或用 VIBE_LEARNING_CLAUDE 指定 claude.exe 的完整路径。');
+  const e = new Error('找不到可运行的 Codex CLI。请安装官方 Codex CLI，或用 VIBE_LEARNING_CODEX 指定 codex.exe 的完整路径。');
   e.code = 'ENOENT';
   throw e;
 }
-
-export function spawnClaude(args, options = {}) {
-  const command = claudeCommand(options.env);
-  return spawn(command.file, [...command.args, ...args], { ...options, windowsHide: true });
+export function spawnCodex(args, options = {}) {
+  const command = codexCommand(options.env);
+  const child = spawn(command.file, [...command.args, ...args], { ...options, windowsHide: true });
+  if (process.platform === 'win32' && command.args.length) {
+    const kill = child.kill.bind(child);
+    child.kill = sig => {
+      if (child.pid && child.exitCode === null && child.signalCode === null) {
+        try { execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide:true, stdio:'ignore', timeout:5000 }); return true; } catch {}
+      }
+      return kill(sig);
+    };
+  }
+  return child;
 }
-
-export function claudeSync(args, options = {}) {
-  const command = claudeCommand(options.env);
+export function codexSync(args, options = {}) {
+  const command = codexCommand(options.env);
   return execFileSync(command.file, [...command.args, ...args], { windowsHide: true, ...options });
 }
 
-const isolationCache = new Map();
-export function claudeEnvironment(base = process.env) {
-  const env = { ...base };
-  // 隔离个人指令的同时保留原有连接配置；凭据只留在内存，不写入项目或启动入口。
-  const dir = base.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
-  let configured;
-  try { configured = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8').replace(/^\uFEFF/, '')).env; } catch { return env; }
-  const connectionKeys = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_GIT_BASH_PATH', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'];
-  for (const key of connectionKeys) {
-    if (env[key] === undefined && typeof configured?.[key] === 'string') env[key] = configured[key];
-  }
-  return env;
+// Pass only runtime/network settings and CLI discovery. Authentication is handled by
+// Codex's own login; do not read, duplicate or copy tokens/configuration to this app.
+export function codexEnvironment(base = process.env) {
+  const allowed = new Set(['path','pathext','systemroot','windir','comspec','appdata','localappdata',
+    'programfiles','programfiles(x86)','programw6432','programdata','userprofile','home','homedrive','homepath',
+    'temp','tmp','tmpdir','lang','lc_all','lc_ctype','http_proxy','https_proxy','all_proxy','no_proxy',
+    'ssl_cert_file','ssl_cert_dir','node_extra_ca_certs','codex_ca_certificate','codex_home','vibe_learning_codex']);
+  return Object.fromEntries(Object.entries(base).filter(([k,v])=> allowed.has(k.toLowerCase()) && typeof v === 'string'));
 }
-
-export function claudeIsolationArgs(env = process.env) {
-  const command = claudeCommand(env);
-  const key = JSON.stringify(command);
-  if (isolationCache.has(key)) return isolationCache.get(key);
-  const help = claudeSync(['--help'], { env, encoding:'utf8', timeout:15000 });
-  let args;
-  if (help.includes('--safe-mode')) args = ['--safe-mode'];
-  else {
-    for (const flag of ['--setting-sources', '--disable-slash-commands', '--settings']) {
-      if (!help.includes(flag)) throw new Error('Claude Code 版本过旧，请更新后重试（缺少 ' + flag + '）。');
-    }
-    args = ['--setting-sources', '', '--disable-slash-commands', '--settings', JSON.stringify({disableAllHooks:true, autoMemoryEnabled:false, claudeMdExcludes:['**']})];
-  }
-  isolationCache.set(key, args);
-  return args;
-}
-
 export function openBrowser(url) {
   if (process.env.VIBE_LEARNING_NO_OPEN) return;
   if (process.platform === 'win32') {

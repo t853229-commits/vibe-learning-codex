@@ -50,7 +50,7 @@ await sleep(4000);
 await shot('e2e-3-done');
 const final = await ev(`({title:document.title,crumb:document.getElementById('crumbs').textContent,figs:document.querySelectorAll('#main .view-fig').length,starters:document.querySelectorAll('.fq').length})`);
 console.log('final:', JSON.stringify(final));
-if (!final.figs) throw new Error('回答未生成可视化，请检查 Claude 连接或返回格式。');
+if (!final.figs) throw new Error('回答未生成可视化，请检查 Codex 连接或返回格式。');
 } finally {
 // 让 Chrome 自己关掉子进程，避免 Windows 的配置文件锁遗留。
 if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({id:2147483646, method:'Browser.close'}));

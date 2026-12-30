@@ -10,7 +10,7 @@ $oldNoOpen = $env:VIBE_LEARNING_NO_OPEN
 $oldDesktop = $env:VIBE_LEARNING_DESKTOP
 $oldData = $env:VIBE_LEARNING_HOME
 try {
-    if (-not $env:VIBE_LEARNING_HOME) { $env:VIBE_LEARNING_HOME = Join-Path $PSScriptRoot 'data' }
+    if (-not $env:VIBE_LEARNING_HOME) { $env:VIBE_LEARNING_HOME = Join-Path $PSScriptRoot 'data-codex' }
     if ($NoOpen) { $env:VIBE_LEARNING_NO_OPEN = '1' }
     if ($DesktopShortcut) { $env:VIBE_LEARNING_DESKTOP = [Environment]::GetFolderPath('Desktop') }
     & node (Join-Path $PSScriptRoot 'setup.mjs')
