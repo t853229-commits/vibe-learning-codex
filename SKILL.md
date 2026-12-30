@@ -9,6 +9,7 @@ description: Open the local Vibe Learning Codex visual tutor for Chinese explana
 
 - 先定位本技能目录的 `serve.mjs` 与 `README.md`。只在该目录操作，不读取与学习无关的文件。
 - Windows：确认用户的 Node.js 和官方 Codex CLI 已安装，用 `codex login status` 检查正常登录；不要取出令牌或改动账号。
+- App Server 是显式试验模式。先让学习者自行运行 `node app-server-setup.mjs --login` 完成独立官方 ChatGPT 登录，用 `--status` 检查，再设置 VIBE_LEARNING_BACKEND=app-server。不要读取或复制旧凭据，也不要自动回退到其他后端。默认仍为 cli。
 - 开网页：在技能目录运行 `node serve.mjs`，或已安装时从项目快捷方式打开 http://127.0.0.1:4188/。数据目录和端口保持一致。
 - 想学习具体主题：打开主页让用户输入题目；也可以在用户明确请求时使用本机 POST /api/new，JSON 序列化提问、Origin 指向服务实际地址，然后打开返回的项目页与 URL 编码的 ask 参数。
 - 用户提问、追问、复述时会消耗实际 Codex 额度；不得声称无限免费。

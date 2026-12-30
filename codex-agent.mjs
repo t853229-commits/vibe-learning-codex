@@ -3,13 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { spawnCodex, codexEnvironment } from './platform.mjs';
+import { disabledFeatures } from './app-server-home.mjs';
 
 export function codexArgs({ tools = 'none', model, effort = 'medium', webSearch = 'disabled' } = {}) {
   const args = ['exec', '--json', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check',
     '--color', 'never', '--sandbox', 'read-only',
     '--config', 'approval_policy="never"', '--config', 'project_doc_max_bytes=0',
-    '--disable', 'shell_tool', '--disable', 'unified_exec',
-    '--disable', 'apps', '--disable', 'plugins'];
+    '--config', 'agents.enabled=false', '--config', 'mcp_servers={}',
+    ...disabledFeatures.flatMap(f=>['--disable',f]), '--enable', 'skip_host_skill_discovery'];
   if (!['low', 'medium', 'high', 'xhigh'].includes(effort)) throw new Error('VIBE_LEARNING_EFFORT must be low, medium, high or xhigh');
   if (!['disabled', 'cached'].includes(webSearch)) throw new Error('VIBE_LEARNING_WEB_SEARCH must be disabled or cached');
   args.push('--config', 'model_reasoning_effort=' + JSON.stringify(effort),
@@ -19,7 +20,7 @@ export function codexArgs({ tools = 'none', model, effort = 'medium', webSearch 
   return args;
 }
 
-function errorCode(msg) {
+export function errorCode(msg) {
   const s = String(msg ?? '');
   if (/not logged in|log ?in|auth|credential|api key|401/i.test(s)) return 'session_expired';
   if (/ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|fetch failed|network|socket hang up|timed? ?out/i.test(s)) return 'network';
@@ -30,7 +31,7 @@ function errorCode(msg) {
 
 // Do not run in the learner's project or load personal/project configuration.
 // The browser sends all materials in the prompt; no local file tools are exposed.
-const SYSTEM = '你是在学习网页里当导师的 AI。严格按照用户消息中的回答格式，返回规定的 JSON 或逐行 JSON，不要代码围栏。只使用消息给出的资料和可用的联网搜索，不读写电脑文件，不运行命令。没有看到的代码或资料不能声称已查阅。';
+export const SYSTEM = '你是在学习网页里当导师的 AI。严格按照用户消息中的回答格式，返回规定的 JSON 或逐行 JSON，不要代码围栏。只使用消息给出的资料和可用的联网搜索，不读写电脑文件，不运行命令。没有看到的代码或资料不能声称已查阅。';
 
 export function startCodex({ prompt, cwd, tools, onDelta = () => {}, onStatus = () => {} }) {
   let child, scratch;

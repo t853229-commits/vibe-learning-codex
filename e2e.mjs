@@ -31,6 +31,37 @@ const send = (method, params = {}) => new Promise((r) => { const i = ++id; pend.
 const ev = async (expr) => (await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }))?.result?.value;
 const shot = async (name) => { const r = await send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(outDir + '/' + name + '.png', Buffer.from(r.data, 'base64')); };
 await send('Page.enable'); await send('Runtime.enable');
+// Observe the app's own NDJSON response without consuming the UI's stream.
+// Record only timing/counts, never question/answer bodies.
+await send('Page.addScriptToEvaluateOnNewDocument', {source:
+  `(() => {
+    const original = window.fetch.bind(window);
+    window.__vibeStreamProbe = {count:0,first:0,done:0,backend:null};
+    window.fetch = async (...args) => {
+      const result = await original(...args);
+      const url = String(args[0]?.url || args[0]);
+      if (!new URL(url,location.href).pathname.endsWith('/api/ask') || !result.body) return result;
+      const probe = window.__vibeStreamProbe;
+      (async()=>{
+        try {
+          const rd=result.clone().body.getReader(), dec=new TextDecoder();
+          let buf='';
+          for (;;) {
+            const {value,done}=await rd.read();if(done)break;
+            buf+=dec.decode(value,{stream:true});
+            let n;while((n=buf.indexOf('\\n'))>=0){
+              let line=buf.slice(0,n);buf=buf.slice(n+1);
+              let e;try{e=JSON.parse(line)}catch{continue;}
+              if(typeof e.delta==='string' && e.delta.length){probe.count++;probe.first ||= Date.now();}
+              if(e.done===true){probe.done=Date.now();probe.backend=e.backend||null;}
+            }
+          }
+        } catch { /* UI has its own error handling */ }
+      })();
+      return result;
+    };
+  })();`
+});
 await send('Page.navigate', { url: base + '/' });
 await sleep(1500);
 await shot('e2e-1-home');
@@ -51,6 +82,12 @@ await shot('e2e-3-done');
 const final = await ev(`({title:document.title,crumb:document.getElementById('crumbs').textContent,figs:document.querySelectorAll('#main .view-fig').length,starters:document.querySelectorAll('.fq').length})`);
 console.log('final:', JSON.stringify(final));
 if (!final.figs) throw new Error('回答未生成可视化，请检查 Codex 连接或返回格式。');
+const timing=await ev('window.__vibeStreamProbe');
+console.log('stream timing:',JSON.stringify(timing));
+if(process.env.VIBE_LEARNING_EXPECT_DELTAS==='1' &&
+  !(timing?.backend==='app-server' && timing.count>1 && timing.first>0 && timing.done>timing.first)) {
+  throw new Error('没有观察到 App Server 在最终完成前推送多个实际文本增量。');
+}
 } finally {
 // 让 Chrome 自己关掉子进程，避免 Windows 的配置文件锁遗留。
 if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({id:2147483646, method:'Browser.close'}));

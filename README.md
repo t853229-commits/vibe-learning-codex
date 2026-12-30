@@ -28,6 +28,7 @@
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
+| VIBE_LEARNING_BACKEND | cli | 可显式选择 app-server（需要专用登录） |
 | VIBE_LEARNING_MODEL | Codex 默认 | 可手工指定账号支持的模型 ID，不硬编码模型 |
 | VIBE_LEARNING_EFFORT | medium | low / medium / high / xhigh |
 | VIBE_LEARNING_CODEX | 从 PATH 查找 | 指向官方可执行文件 codex.exe |
@@ -37,7 +38,36 @@
 
 **安全默认**：服务只监听 127.0.0.1。使用每次新建的临时工作目录、`codex exec --json --ephemeral --ignore-user-config --sandbox read-only`；关闭 shell、统一执行、apps、plugins 和自动审批，默认关闭联网搜索。不自动授权任何文件读取或写入；学习材料通过网页发给模型。用户选择旧版的本机路径不会授权 Codex 打开它。生成模型答案不等同离线推理，提示词和提供的资料会发送给所配置的模型服务；请勿填入敏感数据。
 
-**流式限制**：保留浏览器 NDJSON 接口与分步图形/追问/复述。本预览通过 CLI 的 `item.completed` 向网页传送已完成的回答，并转发状态；无法承诺 token 级逐字输出，不会假装真实流式。未来可在安全隔离验证通过后使用 Codex App Server 的文本增量事件。
+**CLI 模式流式限制**：CLI 的 `item.completed` 只传送已完成的回答，不保证逐字增量。想尝试标准 App Server 真正的文本增量，请看下面的实验模式；不会在失败后自动切换。
+
+## App Server 试验模式（0.2.0 beta）
+
+CLI 0.177.4 的 App Server 不提供与 `codex exec --ignore-user-config` 等价的、可验证的现有用户配置隔离选项。因此本模式不在个人 `CODEX_HOME` 下直接启动 App Server，不读取/复制令牌，不使用现有 MCP、插件、Hooks、个人技能或指令作为学习上下文。启动时只用专用目录 `~/.vibe-learning-codex-app-server/` 和独立 ChatGPT 登录；正常 Codex 登录不受影响。
+
+1. 从终端进入项目，执行：
+
+       node app-server-setup.mjs --login
+
+   在官方浏览器流程中由本人登录 ChatGPT 一次。专用配置要求 OS keyring；如果当前系统不支持，不会改成明文文件或复制旧凭据。
+2. 验证登录：
+
+       node app-server-setup.mjs --status
+
+3. 选择 App Server（旧版服务若正在运行，请先用旧版本入口停止，再切换）：
+
+       $env:VIBE_LEARNING_BACKEND = 'app-server'
+       node setup.mjs
+
+   若直接运行网页，可用 `node serve.mjs`。默认仍是端口 4188，与专用数据目录分开。切换明确的 CLI 回退：先停止当前服务，再设 `$env:VIBE_LEARNING_BACKEND = 'cli'` 并重建入口。**登录失败或隔离检查失败时不自动回退，也不重试到另一个模型/计费方式。**
+
+4. 专用登录退出：先停止该学习服务，由本人执行 `node app-server-setup.mjs --logout`。它仅对专用目录执行官方 Codex logout，不更改正常 Codex 登录，也不删除学习数据。
+
+App Server 使用标准 stdio JSON-RPC 初始化、检查有效配置和账户类型、创建临时目录内的 ephemeral thread，再以 `item/agentMessage/delta` 把真实增量交给网页 NDJSON。对于图解，只有完整合法 JSON 对象才实际渲染；普通文本可边收边写。评论、重复的 final message 和多个 answer item 都有处理。停止请求先尝试 `turn/interrupt`，并有超时终止子进程机制。
+
+此模式在任何学习提示送出前校验专用配置、账户类型、线程 sandbox、审批和指令来源。有效设置必须为 read-only/never、无 MCP/自定义 instructions/hooks/plugins，关闭 shell、统一执行、apps、图片访问、额外代理及主机技能发现。未知工具/审批请求会被拒绝和中断。实际隔离仍依托 Codex 的已公开权限机制和 Windows 沙箱，不是额外的操作系统安全边界；遵守组织策略，任何不匹配都失败关闭。
+
+**实验状态：** 本分支已通过模拟协议、首次增量时序、错误及取消测试，并验证本机 App Server 无登录时拒绝发送提示。真实已登录模型的端到端增量及图解，需专用 ChatGPT 登录后运行验证；不要将模拟协议测试误认为实机模型验证。
+
 
 ## 日常操作
 
@@ -45,7 +75,7 @@
 - 选中一段内容，点「问 AI」，旁边会生成备注卡，继续追问。
 - 用复述图标检查自己的理解、保存思维模型。
 - 停止服务：在项目目录设置与启动时相同的数据目录与端口，执行 `node serve.mjs stop`。
-- 更新：先备份学习数据，合并此分支发布的新版本，执行测试后重建快捷方式。不要运行上游的 Claude 安装脚本覆盖本分支。
+- 更新：先用旧版本停止运行服务，再备份学习数据并合并此分支发布的新版本，执行测试后重建快捷方式。不要运行上游的 Claude 安装脚本覆盖本分支。
 
 ## Codex Skill
 
@@ -53,8 +83,8 @@
 
 ## 测试
 
-- `npm test`：本地 CLI 替身与 Windows 启停、参数、HTTP 问答、保存、取消验证，不使用模型额度。
+- `npm test`：本地 CLI 替身、App Server 模拟 JSON-RPC 权限/增量/取消及 Windows 启停、HTTP 问答、保存验证，不使用模型额度。
 - `node check.mjs <学习项目目录>`：Chrome/Edge 页面交互检查。
-- `node e2e.mjs <服务地址> <问题> <截图目录>`：真实问答，会消耗额度。请使用隔离数据目录。
+- `node e2e.mjs <服务地址> <问题> <截图目录>`：真实问答，会消耗额度。浏览器 E2E 需要支持原生 WebSocket 的 Node.js（实测 26.3.1）；请使用隔离数据目录；测试 App Server 时设置 VIBE_LEARNING_EXPECT_DELTAS=1，要求实际浏览器收到多个 delta 且首增量先于 done。
 
 预览仅承诺 Windows 本地版经过验证；Mac/Linux 可尝试手动运行 `node serve.mjs`，未验证快捷方式或平台集成。原版历史文档和截图保留供参考，不代表本分支行为。详见 [Codex 移植与实测记录](docs/codex-port.md)。

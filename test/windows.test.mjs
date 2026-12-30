@@ -64,7 +64,7 @@ test('Windows: 安装、中文空格路径、后台启停、Codex 问答和持�
   await new Promise(r => probe.listen(0, '127.0.0.1', r));
   const port = probe.address().port;
   await new Promise(r => probe.close(r));
-  const env = { ...process.env, VIBE_LEARNING_HOME: data, VIBE_LEARNING_PORT: String(port), VIBE_LEARNING_NO_OPEN: '1', VIBE_LEARNING_CODEX: shim, VIBE_LEARNING_MODEL: 'test-model', VIBE_LEARNING_EFFORT:'low', VIBE_LEARNING_APP_DIR: path.join(temp, 'launcher'), VIBE_LEARNING_DESKTOP: '', UNRELATED_SECRET:'must-not-leak' };
+  const env = { ...process.env, VIBE_LEARNING_BACKEND: 'cli', VIBE_LEARNING_HOME: data, VIBE_LEARNING_PORT: String(port), VIBE_LEARNING_NO_OPEN: '1', VIBE_LEARNING_CODEX: shim, VIBE_LEARNING_MODEL: 'test-model', VIBE_LEARNING_EFFORT:'low', VIBE_LEARNING_APP_DIR: path.join(temp, 'launcher'), VIBE_LEARNING_DESKTOP: '', UNRELATED_SECRET:'must-not-leak' };
   const command = (...args) => execFileSync(process.execPath, args, { cwd: here, env, windowsHide: true, encoding: 'utf8', timeout: 25000 });
   const base = 'http://127.0.0.1:' + port;
   const headers = { Origin: base, 'Content-Type': 'application/json' };
@@ -84,6 +84,11 @@ test('Windows: 安装、中文空格路径、后台启停、Codex 问答和持�
     assert.equal(first.app, 'vibe-learning-codex');
     command('serve.mjs');
     assert.equal((await (await request(base + '/__vl')).json()).pid, first.pid, '重复启动复用服务');
+    // A service using another data root must not be replaced or stopped.
+    const otherEnv={...env,VIBE_LEARNING_HOME:path.join(temp,'other-data')};
+    assert.throws(()=>execFileSync(process.execPath,['serve.mjs'],{cwd:here,env:otherEnv,windowsHide:true,stdio:'pipe',timeout:10000}));
+    execFileSync(process.execPath,['serve.mjs','stop'],{cwd:here,env:otherEnv,windowsHide:true,stdio:'pipe',timeout:10000});
+    assert.equal((await (await request(base + '/__vl')).json()).pid,first.pid);
     assert.match(await (await request(base)).text(), /Vibe Learning/);
     assert.equal((await request(base + '/_vendor/marked.min.js')).status, 200);
     assert.equal((await request(base + '/api/new', {method:'POST', headers:{...headers, Origin:'https://invalid.example'}, body:'{}'})).status, 403);

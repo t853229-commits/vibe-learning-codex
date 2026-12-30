@@ -19,3 +19,9 @@ The learning page continues to show diagrams, selected-text follow-up, review/re
 - `node check.mjs <synthetic-topic>`: passed at 1500×900, 1143×1000, 2048×1100, 390×844. Checks include rendering, step navigation, notes, marks, maps, return navigation, recollection page, and deletion interactions. These UI interaction tests do not prove every possible model answer remains valid.
 
 No live codebase or personal credentials were included in tests or committed. Verify your own CLI model availability, output quality, and usage on your account.
+
+## 0.2.0 beta: dedicated App Server
+
+The optional App Server mode uses standard JSON-RPC stdio and a separate user-owned profile outside the checkout, not the interactive Codex profile. Login is delegated to the official CLI and normal OAuth flow; credential material is never copied or logged. The startup handshake verifies isolated home, effective features, empty external tools/instructions and appropriate authentication, and then confirms the ephemeral thread permissions before submitting the question. If any of these checks fail, no prompt is submitted. No automatic backend fallback.
+
+Tests: seven automated cases pass (including original Windows CLI regression, multiple incremental RPC events/answer phases, configuration rejection, forbidden tool requests, no auth, interrupted/failed turns, child cancellation, and non-overwriting home verification). Real unauthenticated App Server probe on Codex 0.177.4 confirms effective configuration and safely returns session_expired before submitting prompts. A live minimal JSON question also passed after strengthening the CLI fallback. The four-width browser interaction regression passed on the isolated synthetic FIFO fixture (1500×900, 1143×1000, 2048×1100, 390×844). Real authenticated App Server model streaming remains pending a separate login; see README for the live browser timing verification.

@@ -3,10 +3,13 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { codexSync, codexEnvironment } from '../platform.mjs';
+import { appServerEnvironment } from '../app-server-home.mjs';
 
 const here = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 export function setupWindows() {
-  const cliEnv = codexEnvironment(process.env);
+  const backend=process.env.VIBE_LEARNING_BACKEND||'cli';
+  if (!['cli','app-server'].includes(backend)) throw new Error('VIBE_LEARNING_BACKEND must be cli or app-server');
+  const cliEnv=backend==='app-server'?appServerEnvironment():codexEnvironment(process.env);
   codexSync(['--version'], { env: cliEnv, stdio: 'pipe', timeout: 20000 });
   try {
     const status = codexSync(['login', 'status'], { env: cliEnv, encoding: 'utf8', timeout: 20000 });
@@ -18,7 +21,7 @@ export function setupWindows() {
   fs.mkdirSync(appDir, { recursive: true });
   const launcher = path.join(appDir, 'Start Vibe Learning Codex.mjs');
   const config = { VIBE_LEARNING_HOME: data };
-  for (const key of ['VIBE_LEARNING_PORT','VIBE_LEARNING_CODEX','VIBE_LEARNING_MODEL','VIBE_LEARNING_EFFORT','VIBE_LEARNING_WEB_SEARCH']) {
+  for (const key of ['VIBE_LEARNING_PORT','VIBE_LEARNING_CODEX','VIBE_LEARNING_MODEL','VIBE_LEARNING_EFFORT','VIBE_LEARNING_WEB_SEARCH','VIBE_LEARNING_BACKEND']) {
     if (process.env[key]) config[key] = process.env[key];
   }
   // A JavaScript entry point avoids changing PowerShell execution policy.

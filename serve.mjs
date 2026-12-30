@@ -15,12 +15,19 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { openBrowser } from './platform.mjs';
 import { startCodex } from './codex-agent.mjs';
+import { startAppServer } from './app-server-agent.mjs';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { HERE, SLUG, embed, renderTopic, codeRev, listTopics, listModels } from './render.mjs';
 
 // 数据目录和端口：环境变量 VIBE_LEARNING_HOME、VIBE_LEARNING_PORT 可以换（VISUAL_LEARNING_* 是旧名字，也认）
 const ROOT = process.env.VIBE_LEARNING_HOME || (process.platform === 'win32' ? path.join(HERE,'data-codex') : path.join(os.homedir(), '.vibe-learning-codex'));
 const PORT = Number(process.env.VIBE_LEARNING_PORT) || 4188;
+const BACKEND = process.env.VIBE_LEARNING_BACKEND || 'cli';
+if (!['cli','app-server'].includes(BACKEND)) { console.error('VIBE_LEARNING_BACKEND must be cli or app-server'); process.exit(2); }
+const fingerprint = v => createHash('sha256').update(v).digest('hex').slice(0,20);
+const DATA_ID = fingerprint(process.platform==='win32' ? path.resolve(ROOT).toLowerCase() : path.resolve(ROOT));
+const BACKEND_ID = fingerprint(JSON.stringify([BACKEND,process.env.VIBE_LEARNING_MODEL||'',process.env.VIBE_LEARNING_EFFORT||'medium',process.env.VIBE_LEARNING_WEB_SEARCH||'disabled']));
 const HOST = '127.0.0.1';
 const BASE = `http://${HOST}:${PORT}`;
 const ALLOWED_HOSTS = [`${HOST}:${PORT}`, `localhost:${PORT}`];
@@ -28,9 +35,9 @@ const LOG_FILE = path.join(ROOT, 'server.log');
 const SELF = fileURLToPath(import.meta.url);
 const APP = 'vibe-learning-codex';
 // 独立服务标识：不停止上游版本的服务
-const OLD_APPS = [];
+let stopping = false;
 // 服务自己的代码改过，打开时就重启服务
-const CODE = String(Math.max(...['serve.mjs', 'render.mjs', 'platform.mjs', 'codex-agent.mjs'].map((f) => fs.statSync(path.join(HERE, f)).mtimeMs)));
+const CODE = String(Math.max(...['serve.mjs', 'render.mjs', 'platform.mjs', 'codex-agent.mjs', 'app-server-agent.mjs', 'app-server-home.mjs'].map((f) => fs.statSync(path.join(HERE, f)).mtimeMs)));
 
 const COLS = ['qa'];
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
@@ -51,7 +58,7 @@ async function status() {
   try {
     const r = await fetch(BASE + '/__vl', { signal: AbortSignal.timeout(800) });
     const j = await r.json();
-    return j && (j.app === APP || OLD_APPS.includes(j.app)) ? j : 'other';
+    return j && j.app === APP && j.dataId === DATA_ID ? j : 'other';
   } catch (e) {
     return e?.name === 'SyntaxError' ? 'other' : null;
   }
@@ -67,7 +74,7 @@ async function open(slug) {
     console.error(`端口 ${PORT} 被别的程序占用了。可以用环境变量 VIBE_LEARNING_PORT 换一个端口。`);
     process.exit(1);
   }
-  if (st && (st.app !== APP || st.code !== CODE)) {
+  if (st && (st.app !== APP || st.code !== CODE || st.backendId !== BACKEND_ID)) {
     await stop(true);
     st = null;
   }
@@ -95,7 +102,7 @@ async function open(slug) {
 async function stop(quiet) {
   const st = await status();
   if (!st || st === 'other') {
-    if (!quiet) console.log('服务没在运行。');
+    if (!quiet) console.log(st === 'other' ? '端口存在其他服务，未停止。' : '服务没在运行。');
     return;
   }
   // Windows 的 process.kill 是强制终止；先请求服务取消它自己的 AI 子进程。
@@ -132,13 +139,19 @@ async function handle(req, res) {
     if (req.method !== 'DELETE' && !String(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { error: 'type' });
   }
   const url = new URL(req.url, BASE);
-  if (url.pathname === '/__vl') return json(res, 200, { app: APP, pid: process.pid, code: CODE });
+  if (url.pathname === '/__vl') return json(res, 200, { app: APP, pid: process.pid, code: CODE, dataId:DATA_ID, backend:BACKEND, backendId:BACKEND_ID });
   if (url.pathname === '/__vl/stop' && req.method === 'POST') {
-    for (const runs of RUNS.values()) for (const run of runs) run.kill();
+    if (stopping) return json(res, 200, {ok:true});
+    stopping = true;
+    const runs = [...RUNS.values()].flatMap(set=>[...set]);
+    for (const run of runs) run.kill();
     json(res, 200, {ok:true});
-    setTimeout(() => { activeServer.closeAllConnections?.(); activeServer.close(); process.exit(0); }, 150);
+    await Promise.race([Promise.allSettled(runs.map(run=>run.done)), sleep(2600)]);
+    for (const run of runs) run.forceKill?.();
+    setTimeout(() => { activeServer.closeAllConnections?.(); activeServer.close(); process.exit(0); }, 100);
     return;
   }
+  if (stopping) return json(res, 503, {error:'service_stopping'});
   // 页面用的几个开源库（Markdown、清理 HTML、公式），放在本机，不从网上取
   if (url.pathname.startsWith('/_vendor/') && req.method === 'GET') return sendVendor(res, url.pathname.slice(9));
   const parts = url.pathname.split('/').filter(Boolean);
@@ -467,19 +480,19 @@ async function ask(req, res, dir) {
     tools: useTools ? 'learn' : 'none',
     onDelta: (d) => send({ delta: d }),
     // 它去查资料了：告诉页面在查什么；之前说的话作废，回答以查完之后的为准
-    onStatus: (s) => send({ status: s, reset: true }),
+    onStatus: (s, reset = true) => send({ status: s, reset }),
   });
   // 学习者点了「停止」或关了页面
   res.on('close', () => run.kill());
   const r = await run.done;
   if (res.destroyed || res.writableEnded) return;
-  res.end(JSON.stringify(r.error ? { error: r.error, message: r.message, text: r.text } : { done: true, text: r.text, model: r.model }) + '\n');
+  res.end(JSON.stringify(r.error ? { error: r.error, message: r.message, text: r.text } : { done: true, text: r.text, model: r.model, backend: BACKEND }) + '\n');
 }
 
 // ---------- Codex ----------
 const RUNS = new Map();
 function runAgent(opts) {
-  const run = startCodex(opts);
+  const run = (BACKEND === 'app-server' ? startAppServer : startCodex)(opts);
   const set = RUNS.get(opts.cwd) ?? new Set();
   RUNS.set(opts.cwd, set.add(run));
   run.done.then(() => { set.delete(run); if (!set.size && RUNS.get(opts.cwd) === set) RUNS.delete(opts.cwd); });
