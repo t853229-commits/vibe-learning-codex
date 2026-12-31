@@ -157,6 +157,11 @@ async function handle(req, res) {
   if (stopping) return json(res, 503, {error:'service_stopping'});
   // 页面用的几个开源库（Markdown、清理 HTML、公式），放在本机，不从网上取
   if (url.pathname.startsWith('/_vendor/') && req.method === 'GET') return sendVendor(res, url.pathname.slice(9));
+  if (req.method==='GET' && ['/_voice.mjs','/_voice.css'].includes(url.pathname)) {
+    const file=url.pathname==='/_voice.mjs'?'voice.mjs':'voice.css';
+    res.writeHead(200,{'Content-Type':file.endsWith('.mjs')?'text/javascript; charset=utf-8':'text/css; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+    res.end(fs.readFileSync(path.join(HERE,file)));return;
+  }
   const parts = url.pathname.split('/').filter(Boolean);
 
   // 首页：学过的项目，和开新项目的输入框
