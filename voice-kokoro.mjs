@@ -8,8 +8,7 @@ const modelDir='kokoro-multi-lang-v1_1';
 // Curated choices from the upstream model's numbered speaker list, not voice clones.
 const entries=[
  [0,'en-US','Maple · 美式女声'],[1,'en-US','Sol · 美式女声'],[2,'en-GB','Vale · 英式女声'],
- [3,'zh-CN','普通话女声 001'],[8,'zh-CN','普通话女声 006'],[16,'zh-CN','普通话女声 023'],
- [30,'zh-CN','普通话女声 047'],[48,'zh-CN','普通话女声 084'],
+ [30,'zh-CN','普通话女声 047'],
  [58,'zh-CN','普通话男声 009'],[63,'zh-CN','普通话男声 014'],[84,'zh-CN','普通话男声 058'],[96,'zh-CN','普通话男声 089']
 ];
 export const kokoroCatalog=Object.freeze(entries.map(([id,lang,label])=>Object.freeze({name:'Kokoro · '+label,lang,localService:true,native:true,engine:'kokoro',id})));

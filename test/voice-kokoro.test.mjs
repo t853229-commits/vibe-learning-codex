@@ -5,6 +5,7 @@ import {makeWav} from '../voice-kokoro-worker.mjs';
 test('Kokoro allowlist, local runtime and strict request validation',()=>{
  assert.equal(kokoroRuntime('this-directory-does-not-exist'),null);
  assert.ok(kokoroCatalog.some(x=>x.lang==='zh-CN'));assert.ok(kokoroCatalog.some(x=>x.lang==='en-US'));assert.ok(kokoroCatalog.every(x=>x.localService&&x.native));
+ assert.deepEqual(kokoroCatalog.filter(v=>v.lang==='zh-CN'&&v.name.includes('女声')).map(v=>v.id),[30]);assert.equal(kokoroCatalog.find(v=>v.lang==='zh-CN').id,30);
  const v=kokoroCatalog[0];assert.equal(isKokoroVoice(v.name),true);
  assert.equal(validateKokoro({voice:v.name,text:'A short sentence.',rate:1}).id,v.id);
  assert.throws(()=>validateKokoro({voice:'Kokoro arbitrary',text:'x',rate:1}));

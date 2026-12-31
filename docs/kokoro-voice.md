@@ -2,7 +2,7 @@
 
 ## 使用与范围
 - 学习主页及所有学科的「语音学习」选项。配置已验证的本地模型后，优先选择与普通话、美式英语、英式英语对应的 Kokoro 声音，可先点击「试听音色」。Windows/浏览器原有本地声音始终保留为备用。
-- 英文三个声音（Maple、Sol、Vale），中文选取九个官方声音；其余声音将来可按需要添加。取自 [Sherpa-ONNX 官方模型与声音列表](https://k2-fsa.github.io/sherpa/onnx/tts/all/Chinese-English/kokoro-multi-lang-v1_1.html)，模型为 [Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)，Apache-2.0 模型，不克隆用户声音。
+- 英文三个声音（Maple、Sol、Vale），按用户试听选择保留普通话女声 047（中文默认），另保留四种普通话男声；其余声音将来可按需要添加。取自 [Sherpa-ONNX 官方模型与声音列表](https://k2-fsa.github.io/sherpa/onnx/tts/all/Chinese-English/kokoro-multi-lang-v1_1.html)，模型为 [Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)，Apache-2.0 模型，不克隆用户声音。
 - 语音合成仍不调用 Codex 或其他在线服务。文本通过本机同源接口传给按需启动的本地推理子进程（标准输入），不是命令行参数。生成声音仅在内存中，最多两 CPU 线程，单并发、45 秒超时、限制文字和音频大小，不新增常驻后台服务或端口。不保存、不上传、不进入学习同步。
 - 此版只改变朗读引擎；原离线语音输入/音频文件转写与同步不变，仍不进行发音评分。
 
