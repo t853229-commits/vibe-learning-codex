@@ -163,6 +163,14 @@ async function handle(req, res) {
     res.writeHead(200,{'Content-Type':file.endsWith('.mjs')?'text/javascript; charset=utf-8':'text/css; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
     res.end(fs.readFileSync(path.join(HERE,file)));return;
   }
+  if(url.pathname==='/_voice-file'&&req.method==='GET'){
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Permissions-Policy':'microphone=(), camera=(), on-device-speech-recognition=(self)','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+    return res.end(fs.readFileSync(path.join(HERE,'voice-file.html')));
+  }
+  if(url.pathname==='/_voice-file.mjs'&&req.method==='GET'){
+    res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+    return res.end(fs.readFileSync(path.join(HERE,'voice-file.mjs')));
+  }
   if(url.pathname==='/api/voice/voices'&&req.method==='GET'){
     try{return json(res,200,{voices:await windowsVoices()});}catch{return json(res,200,{voices:[]});}
   }

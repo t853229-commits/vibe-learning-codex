@@ -1,0 +1,5 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>本地音频转写</title>
+<style>body{font:13px system-ui,sans-serif;color:#243345;margin:8px}label{display:block;margin:5px 0}input,select,button,textarea{font:inherit;max-width:100%}button{padding:5px 8px;margin:4px 3px 4px 0}textarea{display:block;width:98%;min-height:56px;box-sizing:border-box}p{margin:4px 0;color:#475569;overflow-wrap:anywhere}</style>
+<h3 style="margin:0">听一段本地音频</h3><p>最多 60 秒、16 MiB。仅在本机解码和转写，不保存原始音频；转写不是发音评分。</p>
+<label>语言 <select id="language"><option value="zh-CN">普通话</option><option value="en-US">英语（美式）</option><option value="en-GB">英语（英式）</option></select></label><label>音频文件 <input id="file" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.webm"></label>
+<button type="button" id="start">转写音频</button><button type="button" id="cancel" disabled>停止</button><p id="status" aria-live="polite">请选择本地文件。</p><textarea id="draft" aria-label="转写结果" placeholder="可编辑转写结果"></textarea><button type="button" id="apply" disabled>带入学习草稿</button><script type="module" src="/_voice-file.mjs"></script></html>

@@ -73,6 +73,14 @@ test('actual isolated home/topic pages, simulated on-device speech events, local
   assert.equal((await get(base,'/api/home')).topics.length,1);
   await ui.ev(`(()=>{let e=document.querySelector('#fakeVoice select');e.value='en-US';e.dispatchEvent(new Event('change'));})()`);await ui.until('!document.querySelector("#fakeVoice button").disabled');
   await ui.ev('document.querySelector("#fakeVoice button").click()');await ui.until('document.getElementById("q").value.includes("Explain a stack")');await ui.ev('document.querySelector("#fakeVoice button:nth-of-type(2)").click()');
+  const page=await fetch(base+'/_voice-file');assert.match(page.headers.get('permissions-policy'),/microphone=\(\)/);
+  await ui.ev(`(()=>{const root=document.querySelector('[data-vibe-voice]');document.querySelector('.vl-voice').open=true;Array.from(root.querySelectorAll('button')).find(x=>x.textContent.includes('转写音频文件')).click()})()`);
+  await ui.until('document.querySelector("iframe[title=本地音频转写]")?.contentDocument?.querySelector("#file:not(:disabled)")');
+  assert.equal(await ui.ev('document.querySelector("iframe[title=本地音频转写]").contentDocument.featurePolicy.allowsFeature("microphone")'),false);
+  await ui.ev('window.postMessage({kind:"vibe-voice-draft",text:"UNTRUSTED"},location.origin)');
+  await ui.ev(`(()=>{const d=document.querySelector("iframe[title=本地音频转写]").contentDocument;const x=d.querySelector("#draft");x.value="本机音频转写草稿";x.dispatchEvent(new d.defaultView.Event('input'));d.querySelector("#apply").click()})()`);
+  await ui.until('document.getElementById("q").value.includes("本机音频转写草稿")');
+  assert.equal(await ui.ev('document.getElementById("q").value.includes("UNTRUSTED")'),false);
   await ui.navigate(base+'/personal-study/');await ui.until('document.querySelector("[data-vibe-voice]")?.dataset.mounted==="true"');assert.equal(await ui.ev('document.querySelector("[data-vibe-voice]").dataset.input'),'#ask-input');
   assert.ok((await ui.ev('document.querySelector("[data-vibe-voice]").textContent')).includes('朗读最近回答'));
   await ui.shot(path.join(root,'voice-topic.png'));

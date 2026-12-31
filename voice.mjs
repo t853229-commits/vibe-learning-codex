@@ -123,10 +123,10 @@ export function mountVoice(root, win=window) {
     if(recording||starting)return;starting=true;mic.disabled=true;
     let target=activeInput?.isConnected?activeInput:anchor;
     if(!target||target.disabled){starting=false;say('当前输入框不可用');await refresh();return;}
-    captured='';
+    captured='';const recordLang=language.value;
     try{
-      await startLocalRecognition(Ctor,language.value,{
-        onStart(rec){recording=rec;stopMic.disabled=false;say('正在本机识别（不会自动发送）');interval=setTimeout(()=>rec.stop(),60000);},
+      await startLocalRecognition(Ctor,recordLang,{
+        onStart(rec){if(destroyed||root.closest('details')?.open===false||language.value!==recordLang)throw new Error('语音输入已取消');recording=rec;stopMic.disabled=false;say('正在本机识别（不会自动发送）');interval=setTimeout(()=>rec.stop(),60000);},
         onResult(final,interim){if(!recording)return;if(final){captured=appendTranscript(captured,final);target.value=appendTranscript(target.value,final);target.dispatchEvent(new Event('input',{bubbles:true}));}say(interim?'识别中：'+interim:'识别中（已写入草稿）');},
         onError(error){say('本地识别未完成：'+error+'；可继续键盘输入。');},
         onEnd(){recording=null;clearTimeout(interval);starting=false;stopMic.disabled=true;refresh(false);if(captured)say('已转写到草稿，可编辑后发送。');}
@@ -150,7 +150,23 @@ export function mountVoice(root, win=window) {
   win.addEventListener('pagehide',()=>{destroyed=true;clearTimeout(interval);recording?.abort();stopAll();});
   const row=element('div','',{class:'vl-voice-row'}),row2=element('div','',{class:'vl-voice-row'});
   row.append(language,mic,stopMic,pack);row2.append(voices,rate,read,readDraft);if(root.dataset.input==='#ask-input')row2.append(latest);row2.append(pause,resume,stop,replay);
-  root.append(row,row2,audio,msg);refresh();
+  let fileFrame=null;
+  const filePanel=element('div','',{class:'vl-voice-file'});
+  const fileToggle=button('🎧 转写音频文件',()=>{
+    if(fileFrame){fileFrame.remove();fileFrame=null;fileToggle.textContent='🎧 转写音频文件';return;}
+    fileFrame=element('iframe','',{src:'/_voice-file',title:'本地音频转写',allow:"microphone 'none'; camera 'none'",height:'320'});
+    fileFrame.style.width='100%';fileFrame.style.border='1px solid var(--rule,#d7dde4)';fileFrame.style.borderRadius='6px';
+    fileFrame.addEventListener('load',()=>fileFrame?.contentWindow?.postMessage({kind:'vibe-voice-init',lang:language.value},win.location.origin));
+    filePanel.append(fileFrame);fileToggle.textContent='关闭音频转写';
+  });
+  win.addEventListener('message',event=>{
+    if(!fileFrame||event.source!==fileFrame.contentWindow||event.origin!==win.location.origin||event.data?.kind!=='vibe-voice-draft'||typeof event.data.text!=='string'||event.data.text.length>16000)return;
+    const target=activeInput?.isConnected?activeInput:anchor;if(!target||target.disabled)return;
+    target.value=appendTranscript(target.value,event.data.text);target.dispatchEvent(new Event('input',{bubbles:true}));say('音频文字已带入学习草稿，编辑后发送。');
+  });
+  root.closest('details')?.addEventListener('toggle',()=>{if(root.closest('details')?.open===false){recording?.abort();if(fileFrame){fileFrame.remove();fileFrame=null;fileToggle.textContent='🎧 转写音频文件';}}});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){recording?.abort();if(fileFrame){fileFrame.remove();fileFrame=null;fileToggle.textContent='🎧 转写音频文件';}}});
+  row.append(fileToggle);root.append(row,row2,audio,filePanel,msg);refresh();
 }
 if(typeof document!=='undefined'){
   for(const root of document.querySelectorAll('[data-vibe-voice]')) mountVoice(root);
