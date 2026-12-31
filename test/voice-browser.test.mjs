@@ -8,6 +8,7 @@ import {execFileSync,spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {findBrowser} from '../platform.mjs';
 import {windowsVoices} from '../voice-native.mjs';
+import {kokoroVoices} from '../voice-kokoro.mjs';
 
 const here=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -56,7 +57,7 @@ test('actual isolated home/topic pages, simulated on-device speech events, local
   console.log('Actual isolated Chrome/Edge capability probe:',JSON.stringify(actual));
   assert.match(await (await fetch(base+'/_voice.mjs')).text(),/processLocally/);
   const native=await get(base,'/api/voice/voices');assert.ok(Array.isArray(native.voices));assert.ok(native.voices.every(v=>v.localService===true&&v.native===true));
-  const osVoices=await windowsVoices().catch(()=>[]);assert.deepEqual(native.voices.map(v=>v.name).sort(),osVoices.map(v=>v.name).sort());console.log('Native voices from actual HTTP endpoint:',native.voices.map(v=>v.lang).join(',')); const english=native.voices.find(v=>v.lang.startsWith('en'));
+  const osVoices=await windowsVoices().catch(()=>[]);assert.deepEqual(native.voices.filter(v=>v.engine!=='kokoro').map(v=>v.name).sort(),osVoices.map(v=>v.name).sort());console.log('Native voices from actual HTTP endpoint:',native.voices.map(v=>v.lang).join(',')); const english=native.voices.find(v=>v.lang.startsWith('en')&&v.engine!=='kokoro');
   if(english){
     const payload={text:'A stack is last in first out.',voice:english.name,rate:1};
     assert.equal((await call(base,'/api/voice/speak',payload,'https://example.invalid')).status,403);
@@ -64,9 +65,19 @@ test('actual isolated home/topic pages, simulated on-device speech events, local
     await ui.ev(`(()=>{const lang=document.querySelector('[data-vibe-voice] select');lang.value='en-US';lang.dispatchEvent(new Event('change'));document.querySelector('.vl-voice').open=true})()`);
     await ui.until('Array.from(document.querySelectorAll("[data-vibe-voice] select:nth-of-type(1) option")).some(x=>x.textContent.includes("Windows 本地"))');
   }
+  const neural=kokoroVoices();assert.equal(native.voices.filter(v=>v.engine==='kokoro').length,neural.length);
+  if(neural.length){
+    await ui.until('Array.from(document.querySelectorAll("[data-vibe-voice] select option")).some(x=>x.textContent.includes("神经语音·本地"))');
+    await ui.ev(`(()=>{const s=document.querySelector('[data-vibe-voice] select');s.value='en-US';s.dispatchEvent(new Event('change'));})()`);
+    await ui.until('Array.from(document.querySelectorAll("[data-vibe-voice] select option:checked")).some(x=>x.textContent.includes("Kokoro"))');
+    const v=neural.find(x=>x.lang==='en-US'),payload={voice:v.name,text:'Learning is useful.',rate:1};
+    assert.equal((await call(base,'/api/voice/speak',payload,'https://example.invalid')).status,403);
+    const wave=await call(base,'/api/voice/speak',payload);assert.equal(wave.status,200);const b=Buffer.from(await wave.arrayBuffer());assert.equal(b.toString('ascii',0,4),'RIFF');assert.ok(b.length>1000);
+    console.log('Kokoro verified through actual localhost voice API and default voice picker');
+  }
   // Inject only synthetic adapter in this isolated browser; test UI entry and draft behavior, no real microphone or cloud.
   const fake=`class Fake {constructor(){this.processLocally=false}static async available(o){if(!o.processLocally)throw Error('cloud');return 'available'}static async install(){return true}start(){if(!this.processLocally)throw Error('cloud');window.__rec=this;this.onresult({resultIndex:0,results:[Object.assign([{transcript:this.lang==='zh-CN'?'解释 Java 栈':'Explain a stack'}],{isFinal:true})]})}stop(){this.onend()}abort(){this.onend()}};window.SpeechRecognition=Fake;const root=document.createElement('div');root.dataset.input='#q';document.body.append(root);root.id='fakeVoice';(await import('/_voice.mjs')).mountVoice(root,window)`;
-  await ui.ev('(async()=>{'+fake+'})()');await ui.until('!document.querySelector("#fakeVoice button").disabled');
+  await ui.ev('(async()=>{'+fake+'})()');await ui.ev(`(()=>{let e=document.querySelector('#fakeVoice select');e.value='zh-CN';e.dispatchEvent(new Event('change'));})()`);await ui.until('!document.querySelector("#fakeVoice button").disabled');
   await ui.ev('document.querySelector("#fakeVoice button").click()');await ui.until('document.getElementById("q").value.includes("解释 Java 栈")');
   await ui.ev('document.querySelector("#fakeVoice button:nth-of-type(2)").click()');
   assert.equal(await ui.ev('document.getElementById("q").value'),'解释 Java 栈');
