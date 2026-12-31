@@ -69,7 +69,7 @@ try{
  if(updated!=='available'){process.exitCode=2;console.log('No real recognition performed; typing fallback remains.');}
  else {
   const page=await fetch(base+'/_voice-file');assert.match(page.headers.get('permissions-policy'),/microphone=\(\)/);
-  await ui.ev(`(()=>{const root=document.querySelector('[data-vibe-voice]'),select=root.querySelector('select');document.querySelector('.vl-voice').open=true;select.value=${JSON.stringify(lang)};select.dispatchEvent(new Event('change'));Array.from(root.querySelectorAll('button')).find(b=>b.textContent.includes('转写音频文件')).click();})()`,true);
+  await ui.ev(`(()=>{const root=document.querySelector('[data-vibe-voice]'),select=root.querySelector('select');root.querySelector('[data-vl-action=settings]').click();select.value=${JSON.stringify(lang)};select.dispatchEvent(new Event('change'));Array.from(root.querySelectorAll('button')).find(b=>b.textContent.includes('转写音频文件')).click();})()`,true);
   await ui.until('document.querySelector("iframe[title=本地音频转写]")?.contentDocument?.querySelector("#file:not(:disabled)")');
   const policy=await ui.ev(`(()=>{const d=document.querySelector("iframe[title=本地音频转写]").contentDocument;return d.featurePolicy?.allowsFeature('microphone')===false})()`);assert.equal(policy,true);
   await ui.ev(`(()=>{const frame=document.querySelector("iframe[title=本地音频转写]"),d=frame.contentDocument,w=frame.contentWindow;const bytes=Uint8Array.from(atob(${JSON.stringify(wav.toString('base64'))}),c=>c.charCodeAt(0));const dt=new w.DataTransfer();dt.items.add(new w.File([bytes],"synthetic.wav",{type:"audio/wav"}));d.querySelector("#file").files=dt.files;d.querySelector("#start").click()})()`,true);

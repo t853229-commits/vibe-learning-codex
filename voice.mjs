@@ -96,83 +96,161 @@ export function nativeVoicePlayer(win,audio,onState=()=>{}){
 }
 
 function element(tag,text,attrs={}){const e=document.createElement(tag);if(text)e.textContent=text;for(const[k,v]of Object.entries(attrs))e.setAttribute(k,v);return e;}
-export function mountVoice(root, win=window) {
+export function mountVoice(root,win=window) {
   if(!root||root.dataset.mounted)return;root.dataset.mounted='true';
-  const selector=root.dataset.input, anchor=document.querySelector(selector);
-  const Ctor=win.SpeechRecognition||win.webkitSpeechRecognition;
-  const synth=win.speechSynthesis;let recording=null,starting=false,interval=null,captured='',selected='',selectionAtClick='',activeInput=anchor;
-  let destroyed=false,checkSeq=0;
-  const language=element('select','',{'aria-label':'语音语言'});
-  for(const [v,t]of [['zh-CN','普通话'],['en-US','英语（美式）'],['en-GB','英语（英式）']]){
-    const o=element('option',t,{value:v});language.append(o);
+  const selector=root.dataset.input,anchor=document.querySelector(selector);
+  const Ctor=win.SpeechRecognition||win.webkitSpeechRecognition,synth=win.speechSynthesis;
+  let recording=null,starting=false,interval=null,captured='',selected='',activeInput=anchor,destroyed=false,checkSeq=0,localState='checking',toastTimer=null;
+  const prefs=(()=>{try{const v=JSON.parse(win.localStorage.getItem('vibe-local-voice-preferences')||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{}}catch{return {}}})();
+  function savePrefs(){try{win.localStorage.setItem('vibe-local-voice-preferences',JSON.stringify(prefs))}catch{}}
+  const svg=(name)=>'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+({
+    mic:'<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+    square:'<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/>',
+    settings:'<path d="M5 6h14M5 12h14M5 18h14"/><circle cx="9" cy="6" r="2" fill="var(--sheet,#fff)"/><circle cx="15" cy="12" r="2" fill="var(--sheet,#fff)"/><circle cx="11" cy="18" r="2" fill="var(--sheet,#fff)"/>',
+    speaker:'<path d="M3 9v6h4l5 4V5L7 9H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/>',
+    play:'<path d="m9 5 12 7-12 7z" fill="currentColor" stroke="none"/>',
+    pause:'<path d="M9 5v14M15 5v14" stroke-width="3"/>',
+    replay:'<path d="M3 11a9 9 0 1 1 2 6M3 5v6h6"/>',
+    file:'<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 15h6M12 12v6"/>',
+    close:'<path d="m6 6 12 12M6 18 18 6"/>'
+  }[name]||'')+'</svg>';
+  function btn(label,fn,action,icon,cls=''){
+    const b=element('button',icon?'':label,{type:'button','aria-label':label,title:label,'data-vl-action':action||''});
+    if(icon)b.innerHTML=svg(icon);
+    if(cls)b.className=cls;
+    b.addEventListener('click',fn);return b;
   }
+  const language=element('select','',{'aria-label':'语音语言'});
+  for(const [v,t]of [['zh-CN','普通话'],['en-US','英语 · 美式'],['en-GB','英语 · 英式']])language.append(element('option',t,{value:v}));
+  if(LANGS.includes(prefs.language))language.value=prefs.language;
   const voices=element('select','',{'aria-label':'本地朗读声音'});
   const rate=element('select','',{'aria-label':'朗读语速'});
-  const prefs=(()=>{try{const v=JSON.parse(win.localStorage.getItem('vibe-local-voice-preferences')||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{}}catch{return {}}})();
-  function savePrefs(){try{win.localStorage.setItem('vibe-local-voice-preferences',JSON.stringify(prefs))}catch{}};
-  if(LANGS.includes(prefs.language))language.value=prefs.language;
-  for(const n of [.75,1,1.25,1.5])rate.append(element('option',n+'×',{value:n}));rate.value=['0.75','1','1.25','1.5'].includes(String(prefs.rate))?String(prefs.rate):'1';rate.addEventListener('change',()=>{prefs.rate=rate.value;savePrefs()});
-  const msg=element('span','',{role:'status','aria-live':'polite',class:'vl-voice-status'});
-  const say=t=>msg.textContent=t;
-  const button=(label,fn)=>{const b=element('button',label,{type:'button'});b.addEventListener('click',fn);return b;};
-  const onState=state=>{const status={loading:'正在本机生成朗读音频',playing:'正在本地朗读',paused:'朗读已暂停',stopped:'朗读已停止',done:'朗读完成',error:'本地朗读出错',ready:'本地语音已生成，请点击播放器的播放按钮'}[state];if(status)say(status);};
+  for(const n of [.75,1,1.25,1.5])rate.append(element('option',n+'×',{value:n}));
+  rate.value=['0.75','1','1.25','1.5'].includes(String(prefs.rate))?String(prefs.rate):'1';rate.addEventListener('change',()=>{prefs.rate=rate.value;savePrefs()});
+  const panel=element('section','',{class:'vl-voice-popover',hidden:'','aria-label':'语音设置'});
+  const msg=element('div','',{role:'status','aria-live':'polite',class:'vl-voice-status'});
+  const notice=element('div','',{role:'status','aria-live':'polite',class:'vl-voice-notice',hidden:''});
+  const playback=element('div','',{class:'vl-playback',hidden:'',role:'group','aria-label':'朗读播放器'});
+  const playbackLabel=element('span','',{class:'vl-playback-label','aria-live':'polite'});
+  const say=(t,show=true)=>{msg.textContent=t;clearTimeout(toastTimer);notice.textContent=t;
+    if(panel.hidden&&show&&t&&!recording){notice.hidden=false;toastTimer=setTimeout(()=>{notice.hidden=true;},4200);}
+    else notice.hidden=true;
+  };
+  let nativeVoices=[],lastBackend=null,voiceList=[],chosenVoice=typeof prefs.voices?.[language.value]==='string'?prefs.voices[language.value]:null;
+  const onState=state=>{
+    const map={loading:'准备朗读…',playing:'正在朗读',paused:'已暂停',stopped:'',done:'朗读完成',error:'朗读失败，请尝试其他声音',ready:'点击播放'};
+    playback.dataset.state=state;playbackLabel.textContent=map[state]||'';
+    playback.hidden=['stopped','done'].includes(state);
+    playPause.innerHTML=svg(state==='paused'||state==='ready'?'play':'pause');
+    playPause.setAttribute('aria-label',state==='paused'||state==='ready'?'继续朗读':'暂停朗读');
+    playPause.title=playPause.getAttribute('aria-label');
+    if(state==='error')say(map[state]);
+  };
   const player=voicePlayer(synth,win.SpeechSynthesisUtterance,onState);
-  const audio=element('audio','',{controls:'',hidden:'','aria-label':'本地语音播放'});audio.style.maxWidth='100%';
-  const nativePlayer=nativeVoicePlayer(win,audio,onState);let nativeVoices=[],lastBackend=null,voiceList=[],chosenVoice=typeof prefs.voices?.[language.value]==='string'?prefs.voices[language.value]:null;
-  const stopAll=()=>{player.stop();nativePlayer.stop();};
-  const currentPlayer=()=>lastBackend==='native'?nativePlayer:player;
-  win.fetch('/api/voice/voices').then(r=>r.ok?r.json():{}).then(v=>{nativeVoices=Array.isArray(v.voices)?v.voices.filter(x=>x.native===true&&x.localService===true):[];repopulate();}).catch(()=>{});
-  const mic=button('🎙 语音输入',async()=>{
-    if(recording||starting)return;starting=true;mic.disabled=true;
+  const audio=element('audio','',{controls:'',hidden:'','aria-label':'本地语音播放'});
+  const nativePlayer=nativeVoicePlayer(win,audio,onState);
+  const stopAll=()=>{player.stop();nativePlayer.stop();};const currentPlayer=()=>lastBackend==='native'?nativePlayer:player;
+  const playPause=btn('暂停朗读',()=>{if(['paused','ready'].includes(playback.dataset.state))currentPlayer().resume();else currentPlayer().pause();},'pause','pause','vl-mini');
+  const stopPlay=btn('停止朗读',stopAll,'stop','square','vl-mini');
+  const replay=btn('重新朗读',()=>currentPlayer().replay(),'replay','replay','vl-mini');
+  playback.append(element('span','',{class:'vl-playing-dot'}),playbackLabel,playPause,replay,stopPlay,audio);
+  let fileFrame=null;
+  function closeFile(){if(fileFrame){fileFrame.remove();fileFrame=null;}fileToggle.textContent='转写音频文件';}
+  function openPanel(open=true){panel.hidden=!open;settings.setAttribute('aria-expanded',String(open));if(open)notice.hidden=true;else closeFile();}
+  const settings=btn('语音设置',()=>openPanel(panel.hidden),'settings','settings','vl-round');
+  settings.setAttribute('aria-expanded','false');
+  const closeSettings=btn('关闭设置',()=>openPanel(false),'close-settings','close','vl-mini');
+  const mic=btn('语音输入',async()=>{
+    if(recording){recording.stop();return;}
+    if(starting)return;
+    if(localState!=='available'){openPanel(true);await refresh(true);return;}
+    openPanel(false);starting=true;updateMic();
     let target=activeInput?.isConnected?activeInput:anchor;
-    if(!target||target.disabled){starting=false;say('当前输入框不可用');await refresh();return;}
+    if(!target||target.disabled){starting=false;updateMic();say('当前输入框不可用');return;}
     captured='';const recordLang=language.value;
     try{
       await startLocalRecognition(Ctor,recordLang,{
-        onStart(rec){if(destroyed||root.closest('details')?.open===false||language.value!==recordLang)throw new Error('语音输入已取消');recording=rec;stopMic.disabled=false;say('正在本机识别（不会自动发送）');interval=setTimeout(()=>rec.stop(),60000);},
-        onResult(final,interim){if(!recording)return;if(final){captured=appendTranscript(captured,final);target.value=appendTranscript(target.value,final);target.dispatchEvent(new Event('input',{bubbles:true}));}say(interim?'识别中：'+interim:'识别中（已写入草稿）');},
-        onError(error){say('本地识别未完成：'+error+'；可继续键盘输入。');},
-        onEnd(){recording=null;clearTimeout(interval);starting=false;stopMic.disabled=true;refresh(false);if(captured)say('已转写到草稿，可编辑后发送。');}
+        onStart(rec){if(destroyed||language.value!==recordLang)throw new Error('语音输入已取消');recording=rec;updateMic();say('正在本机识别（不会自动发送）');interval=setTimeout(()=>rec.stop(),60000);},
+        onResult(final,interim){if(!recording)return;if(final){captured=appendTranscript(captured,final);target.value=appendTranscript(target.value,final);target.dispatchEvent(new Event('input',{bubbles:true}));}msg.textContent=interim?'识别中：'+interim:'已写入草稿';},
+        onError(error){say('本地识别未完成：'+error+'；可继续输入。');},
+        onEnd(){recording=null;clearTimeout(interval);starting=false;updateMic();refresh(false);if(captured)say('已转写到草稿，可编辑后发送。');}
       });
-    }catch(e){recording=null;starting=false;clearTimeout(interval);stopMic.disabled=true;say(e.message+'，可继续键盘输入。');await refresh(false);}
-  });
-  const stopMic=button('停止录音',()=>{if(recording)recording.stop();});stopMic.disabled=true;
-  const pack=button('下载本地语音包',async()=>{pack.disabled=true;say('正在下载语言包（不会发送录音）…');const ok=await installLocalPack(Ctor,language.value);say(ok?'本地语音包已安装':'语言包不可用，请使用键盘输入');await refresh(false);});
-  function repopulate(){voices.replaceChildren();const prefix=language.value.split('-')[0].toLowerCase();const matching=nativeVoices.filter(v=>v.lang.split('-')[0].toLowerCase()===prefix);const exactFirst=(a,b)=>Number(b.lang===language.value)-Number(a.lang===language.value);const list=[...matching.filter(v=>v.engine==='kokoro').sort(exactFirst),...localVoices(synth,language.value).sort(exactFirst),...matching.filter(v=>v.engine!=='kokoro').sort(exactFirst)];voiceList=list;list.forEach((v,i)=>voices.append(element('option',v.name+(v.engine==='kokoro'?'（神经语音·本地）':v.native?'（Windows 本地）':''),{value:String(i)})));if(!list.length)voices.append(element('option','没有本地声音',{value:''}));else {const idx=list.findIndex(v=>v.name===chosenVoice);voices.value=String(idx>=0?idx:0);}voices.disabled=!list.length;return list;}
+    }catch(e){recording=null;starting=false;clearTimeout(interval);updateMic();say(e.message+'，可继续输入。');}
+  },'mic','mic','vl-round vl-mic');
+  function updateMic(){
+    mic.disabled=starting&&!recording;mic.classList.toggle('recording',!!recording);
+    mic.setAttribute('aria-pressed',String(!!recording));
+    mic.innerHTML=recording?svg('square'):svg('mic');
+    const title=recording?'停止录音':localState==='available'?'语音输入':'语音输入 · 点击配置';
+    mic.title=title;mic.setAttribute('aria-label',title);recordingStatus.hidden=!recording;
+  }
+  const recordingStatus=element('span','录音中',{class:'vl-recording-label',hidden:'',role:'status'});
+  const pack=btn('下载本地语音包',async()=>{pack.disabled=true;say('正在下载语言包（不会发送录音）…');const ok=await installLocalPack(Ctor,language.value);await refresh(false);say(ok?'本地语音包已安装':'语言包不可用，请键盘输入');},'pack',null,'vl-primary');
+  function listFor(lang){
+    const prefix=lang.split('-')[0].toLowerCase(),matching=nativeVoices.filter(v=>v.lang.split('-')[0].toLowerCase()===prefix);
+    const exactFirst=(a,b)=>Number(b.lang===lang)-Number(a.lang===lang);
+    return [...matching.filter(v=>v.engine==='kokoro').sort(exactFirst),...localVoices(synth,lang).sort(exactFirst),...matching.filter(v=>v.engine!=='kokoro').sort(exactFirst)];
+  }
+  function repopulate(){
+    voices.replaceChildren();voiceList=listFor(language.value);
+    voiceList.forEach((v,i)=>voices.append(element('option',v.name+(v.engine==='kokoro'?' · 本地神经音色':v.native?' · Windows':''),{value:String(i)})));
+    if(!voiceList.length)voices.append(element('option','没有本地声音',{value:''}));
+    else{const idx=voiceList.findIndex(v=>v.name===chosenVoice);voices.value=String(idx>=0?idx:0);}
+    voices.disabled=!voiceList.length;return voiceList;
+  }
   voices.addEventListener('change',()=>{chosenVoice=voiceList[Number(voices.value)]?.name||null;if(!prefs.voices||typeof prefs.voices!=='object')prefs.voices={};prefs.voices[language.value]=chosenVoice;savePrefs();});
-  function speak(text){try{if(!text?.trim())throw new Error('请先选中文字或填写输入框');const voice=voiceList[Number(voices.value)];if(!voice)throw new Error('没有本地朗读声音');stopAll();lastBackend=voice.native?'native':'browser';currentPlayer().play(text,voice,rate.value);}catch(e){say(e.message);}}
-  const read=button('🔊 朗读选中文字',()=>speak(selectionAtClick||selected||win.getSelection()?.toString()||''));
-  read.addEventListener('pointerdown',()=>{selectionAtClick=win.getSelection()?.toString()||selected;});
-  const preview=button('试听音色',()=>speak(language.value.startsWith('zh')?'我们来学一个概念。栈是一种后进先出的数据结构。':'Let us learn a new concept. A stack is a last in, first out data structure.'));
-  const readDraft=button('朗读草稿',()=>speak((activeInput?.isConnected?activeInput:anchor)?.value||''));
-  const latest=button('朗读最近回答',()=>{const ans=Array.from(document.querySelectorAll('article.qa .a')).filter(e=>e.id!=='pending').at(-1);if(ans){const clone=ans.cloneNode(true);clone.querySelectorAll('button,script,style,input,textarea').forEach(e=>e.remove());speak(clone.textContent);}else say('还没有可朗读的回答');});
-  const pause=button('暂停',()=>currentPlayer().pause()),resume=button('继续',()=>currentPlayer().resume()),stop=button('停止',stopAll),replay=button('重播',()=>currentPlayer().replay());
-  async function refresh(announce=true){const seq=++checkSeq,lang=language.value;repopulate();const state=await recognitionState(Ctor,lang);if(destroyed||seq!==checkSeq)return;mic.disabled=starting||!!recording||state!=='available';pack.hidden=state!=='downloadable'||typeof Ctor?.install!=='function';pack.disabled=starting||!!recording; if(announce)say(state==='available'?'本机识别可用，点击麦克风开始':state==='downloadable'?'需下载安装本地语音包':state==='downloading'?'正在下载本地语音包，请稍后刷新':'本机识别不可用；不会自动使用在线服务。');}
-  language.addEventListener('change',()=>{prefs.language=language.value;chosenVoice=typeof prefs.voices?.[language.value]==='string'?prefs.voices[language.value]:null;savePrefs();if(recording)recording.abort();stopAll();refresh();});
+  function autoVoice(text){
+    const lang=/[\u3400-\u9fff]/.test(text)?'zh-CN':/[A-Za-z]/.test(text)?(language.value==='en-GB'?'en-GB':'en-US'):language.value;
+    if(lang===language.value)return voiceList[Number(voices.value)];
+    const list=listFor(lang);return list.find(v=>v.name===prefs.voices?.[lang])||list[0]||voiceList[Number(voices.value)];
+  }
+  async function speak(text,auto=false){
+    try{if(!text?.trim())throw Error('没有可朗读的文字');const voice=auto?autoVoice(text):voiceList[Number(voices.value)];if(!voice)throw Error('没有本地朗读声音');if(!panel.hidden)openPanel(false);stopAll();lastBackend=voice.native?'native':'browser';await currentPlayer().play(text,voice,rate.value);}
+    catch(e){say(e.message||'无法朗读');}
+  }
+  const preview=btn('试听音色',()=>speak(language.value.startsWith('zh')?'我们来学一个概念。栈是一种后进先出的数据结构。':'Let us learn a new concept. A stack is a last in, first out data structure.'),'preview',null,'vl-secondary');
+  const read=btn('朗读选中文字',()=>speak(selected||win.getSelection()?.toString()||'',true),'read-selection',null,'vl-secondary');
+  read.addEventListener('pointerdown',()=>{const text=win.getSelection()?.toString();if(text?.trim()) selected=text;});
+  const readDraft=btn('朗读草稿',()=>speak((activeInput?.isConnected?activeInput:anchor)?.value||'',true),'read-draft',null,'vl-secondary');
+  function answerText(ans){const clone=ans.cloneNode(true);clone.querySelectorAll('button,script,style,input,textarea,[aria-hidden=true]').forEach(e=>e.remove());return clone.textContent;}
+  const latest=btn('朗读最近回答',()=>{const ans=Array.from(document.querySelectorAll('article.qa .a')).filter(e=>e.id!=='pending').at(-1);if(ans)speak(answerText(ans),true);else say('还没有可朗读的回答');},'read-last',null,'vl-secondary');
+  async function refresh(announce=false){const seq=++checkSeq,lang=language.value;repopulate();const state=await recognitionState(Ctor,lang);if(destroyed||seq!==checkSeq)return;localState=state;updateMic();pack.hidden=state!=='downloadable'||typeof Ctor?.install!=='function';pack.disabled=starting||!!recording;
+    msg.textContent=state==='available'?'本地语音输入已就绪':state==='downloadable'?'首次使用需下载本地语音包':state==='downloading'?'语言包正在下载':'本机识别不可用，仍可键盘输入';
+    if(announce&&!panel.hidden)notice.hidden=true;
+  }
+  language.addEventListener('change',()=>{prefs.language=language.value;chosenVoice=typeof prefs.voices?.[language.value]==='string'?prefs.voices[language.value]:null;savePrefs();if(recording)recording.abort();stopAll();refresh(true);});
   synth?.addEventListener?.('voiceschanged',repopulate);
+  win.fetch('/api/voice/voices').then(r=>r.ok?r.json():{}).then(v=>{nativeVoices=Array.isArray(v.voices)?v.voices.filter(x=>x.native===true&&x.localService===true):[];repopulate();}).catch(()=>{});
+  win.addEventListener('vibe-voice-speak-selection',event=>{if(typeof event.detail?.text==='string')speak(event.detail.text.slice(0,16000),true);});
   document.addEventListener('selectionchange',()=>{const t=win.getSelection()?.toString();if(t?.trim())selected=t.slice(0,16000);});
   document.addEventListener('focusin',e=>{if(e.target.matches?.(selector+', .card-input'))activeInput=e.target;});
-  win.addEventListener('pagehide',()=>{destroyed=true;clearTimeout(interval);recording?.abort();stopAll();});
-  const row=element('div','',{class:'vl-voice-row'}),row2=element('div','',{class:'vl-voice-row'});
-  row.append(language,mic,stopMic,pack);row2.append(voices,rate,preview,read,readDraft);if(root.dataset.input==='#ask-input')row2.append(latest);row2.append(pause,resume,stop,replay);
-  let fileFrame=null;
+  document.addEventListener('click',e=>{
+    const answer=e.target.closest?.('[data-vl-speak]');if(answer){const ans=answer.closest('article.qa')?.querySelector('.a');if(ans){e.preventDefault();e.stopPropagation();speak(answerText(ans),true);}return;}
+    if(!panel.hidden&&!root.contains(e.target))openPanel(false);
+  },true);
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){openPanel(false);settings.focus();}});
   const filePanel=element('div','',{class:'vl-voice-file'});
-  const fileToggle=button('🎧 转写音频文件',()=>{
-    if(fileFrame){fileFrame.remove();fileFrame=null;fileToggle.textContent='🎧 转写音频文件';return;}
-    fileFrame=element('iframe','',{src:'/_voice-file',title:'本地音频转写',allow:"microphone 'none'; camera 'none'",height:'320'});
-    fileFrame.style.width='100%';fileFrame.style.border='1px solid var(--rule,#d7dde4)';fileFrame.style.borderRadius='6px';
+  const fileToggle=btn('转写音频文件',()=>{
+    if(fileFrame){closeFile();return;}fileFrame=element('iframe','',{src:'/_voice-file',title:'本地音频转写',allow:"microphone 'none'; camera 'none'",height:'310'});
     fileFrame.addEventListener('load',()=>fileFrame?.contentWindow?.postMessage({kind:'vibe-voice-init',lang:language.value},win.location.origin));
     filePanel.append(fileFrame);fileToggle.textContent='关闭音频转写';
-  });
+  },'file',null,'vl-secondary');
   win.addEventListener('message',event=>{
     if(!fileFrame||event.source!==fileFrame.contentWindow||event.origin!==win.location.origin||event.data?.kind!=='vibe-voice-draft'||typeof event.data.text!=='string'||event.data.text.length>16000)return;
     const target=activeInput?.isConnected?activeInput:anchor;if(!target||target.disabled)return;
-    target.value=appendTranscript(target.value,event.data.text);target.dispatchEvent(new Event('input',{bubbles:true}));say('音频文字已带入学习草稿，编辑后发送。');
+    target.value=appendTranscript(target.value,event.data.text);target.dispatchEvent(new Event('input',{bubbles:true}));closeFile();openPanel(false);say('音频文字已带入学习草稿。');
   });
-  root.closest('details')?.addEventListener('toggle',()=>{if(root.closest('details')?.open===false){recording?.abort();if(fileFrame){fileFrame.remove();fileFrame=null;fileToggle.textContent='🎧 转写音频文件';}}});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden){recording?.abort();if(fileFrame){fileFrame.remove();fileFrame=null;fileToggle.textContent='🎧 转写音频文件';}}});
-  row.append(fileToggle);root.append(row,row2,audio,filePanel,msg);refresh();
+  win.addEventListener('pagehide',()=>{destroyed=true;clearTimeout(interval);clearTimeout(toastTimer);recording?.abort();stopAll();closeFile();});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){recording?.abort();closeFile();}});
+  const head=element('div','',{class:'vl-panel-head'}),heading=element('div','',{class:'vl-panel-title'});heading.append(element('strong','语音设置'),element('small','本地处理 · 不上传录音'));head.append(heading,closeSettings);
+  const fields=element('div','',{class:'vl-fields'});
+  function field(label,control){const el=element('label','',{class:'vl-field'});el.append(element('span',label),control);return el;}
+  fields.append(field('语言',language),field('音色',voices),field('语速',rate));
+  const actions=element('div','',{class:'vl-panel-actions'});actions.append(preview,fileToggle,read,readDraft);if(root.dataset.input==='#ask-input')actions.append(latest);
+  panel.append(head,fields,pack,msg,actions,filePanel);
+  root.append(mic,recordingStatus,settings,playback,panel,notice);updateMic();refresh();
 }
+
 if(typeof document!=='undefined'){
   for(const root of document.querySelectorAll('[data-vibe-voice]')) mountVoice(root);
 }
