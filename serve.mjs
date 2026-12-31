@@ -18,6 +18,7 @@ import { startCodex } from './codex-agent.mjs';
 import { startAppServer } from './app-server-agent.mjs';
 import { createHash } from 'node:crypto';
 import { createSync, SyncError } from './sync.mjs';
+import { windowsVoices, windowsSpeak } from './voice-native.mjs';
 import { fileURLToPath } from 'node:url';
 import { HERE, SLUG, embed, renderTopic, codeRev, listTopics, listModels } from './render.mjs';
 
@@ -161,6 +162,14 @@ async function handle(req, res) {
     const file=url.pathname==='/_voice.mjs'?'voice.mjs':'voice.css';
     res.writeHead(200,{'Content-Type':file.endsWith('.mjs')?'text/javascript; charset=utf-8':'text/css; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
     res.end(fs.readFileSync(path.join(HERE,file)));return;
+  }
+  if(url.pathname==='/api/voice/voices'&&req.method==='GET'){
+    try{return json(res,200,{voices:await windowsVoices()});}catch{return json(res,200,{voices:[]});}
+  }
+  if(url.pathname==='/api/voice/speak'&&req.method==='POST'){
+    const body=await readBody(req,res);if(body===undefined)return;
+    try{const wav=await windowsSpeak(body);res.writeHead(200,{'Content-Type':'audio/wav','Content-Length':wav.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});return res.end(wav);}
+    catch{return json(res,409,{error:'local_voice_unavailable'});}
   }
   const parts = url.pathname.split('/').filter(Boolean);
 

@@ -71,6 +71,30 @@ export function voicePlayer(synth, Utterance, onState=()=>{}) {
   }
   return {play,stop,replay(){if(last)play(last.text,last.voice,last.rate);},pause(){synth?.pause();onState('paused');},resume(){synth?.resume();onState('playing');}};
 }
+export function nativeVoicePlayer(win,audio,onState=()=>{}){
+  let token=0,abort=null,url=null,last=null,paused=false;
+  function cleanup(){if(url){win.URL.revokeObjectURL(url);url=null;}audio.removeAttribute('src');audio.load();}
+  function stop(){token++;abort?.abort();abort=null;audio.pause();cleanup();audio.hidden=true;paused=false;onState('stopped');}
+  async function play(text,voice,rate=1){
+    if(voice?.native!==true||voice.localService!==true)throw new Error('未选择本地系统语音');
+    const chunks=splitSpeech(String(text).slice(0,16000));if(!chunks.length)throw new Error('没有可朗读的文字');
+    stop();const my=token;last={text,voice,rate};let i=0;audio.hidden=false;
+    const next=async()=>{if(my!==token)return;if(i>=chunks.length){onState('done');cleanup();audio.hidden=true;return;}
+      abort=new AbortController();onState('loading');
+      try {
+        const res=await win.fetch('/api/voice/speak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:chunks[i++],voice:voice.name,rate:Number(rate)}),signal:abort.signal});
+        if(!res.ok)throw new Error('系统朗读不可用');
+        const blob=await res.blob();if(my!==token)return;
+        if(url)win.URL.revokeObjectURL(url);url=win.URL.createObjectURL(blob);audio.src=url;audio.onended=next;
+        if(paused){onState('paused');return;}
+        try{await audio.play();onState('playing');}catch{onState('ready');}
+      }catch(e){if(my===token)onState('error',e.message);}
+    };
+    await next();
+  }
+  return {play,stop,active:()=>!audio.hidden,replay(){if(last)play(last.text,last.voice,last.rate);},pause(){paused=true;audio.pause();onState('paused');},resume(){paused=false;if(audio.src)audio.play().then(()=>onState('playing')).catch(()=>onState('ready'));}};
+}
+
 function element(tag,text,attrs={}){const e=document.createElement(tag);if(text)e.textContent=text;for(const[k,v]of Object.entries(attrs))e.setAttribute(k,v);return e;}
 export function mountVoice(root, win=window) {
   if(!root||root.dataset.mounted)return;root.dataset.mounted='true';
@@ -88,7 +112,13 @@ export function mountVoice(root, win=window) {
   const msg=element('span','',{role:'status','aria-live':'polite',class:'vl-voice-status'});
   const say=t=>msg.textContent=t;
   const button=(label,fn)=>{const b=element('button',label,{type:'button'});b.addEventListener('click',fn);return b;};
-  const player=voicePlayer(synth,win.SpeechSynthesisUtterance,(state)=>{const status={playing:'正在本地朗读',paused:'朗读已暂停',stopped:'朗读已停止',done:'朗读完成',error:'本地朗读出错'}[state];if(status)say(status);});
+  const onState=state=>{const status={loading:'正在本机生成朗读音频',playing:'正在本地朗读',paused:'朗读已暂停',stopped:'朗读已停止',done:'朗读完成',error:'本地朗读出错',ready:'本地语音已生成，请点击播放器的播放按钮'}[state];if(status)say(status);};
+  const player=voicePlayer(synth,win.SpeechSynthesisUtterance,onState);
+  const audio=element('audio','',{controls:'',hidden:'','aria-label':'本地语音播放'});audio.style.maxWidth='100%';
+  const nativePlayer=nativeVoicePlayer(win,audio,onState);let nativeVoices=[],lastBackend=null,voiceList=[];
+  const stopAll=()=>{player.stop();nativePlayer.stop();};
+  const currentPlayer=()=>lastBackend==='native'?nativePlayer:player;
+  win.fetch('/api/voice/voices').then(r=>r.ok?r.json():{}).then(v=>{nativeVoices=Array.isArray(v.voices)?v.voices.filter(x=>x.native===true&&x.localService===true):[];repopulate();}).catch(()=>{});
   const mic=button('🎙 语音输入',async()=>{
     if(recording||starting)return;starting=true;mic.disabled=true;
     let target=activeInput?.isConnected?activeInput:anchor;
@@ -105,22 +135,22 @@ export function mountVoice(root, win=window) {
   });
   const stopMic=button('停止录音',()=>{if(recording)recording.stop();});stopMic.disabled=true;
   const pack=button('下载本地语音包',async()=>{pack.disabled=true;say('正在下载语言包（不会发送录音）…');const ok=await installLocalPack(Ctor,language.value);say(ok?'本地语音包已安装':'语言包不可用，请使用键盘输入');await refresh(false);});
-  function repopulate(){const old=voices.value;voices.replaceChildren(); const list=localVoices(synth,language.value);list.forEach((v,i)=>voices.append(element('option',v.name,{value:String(i)})));if(!list.length)voices.append(element('option','没有本地声音',{value:''}));else if(list[Number(old)])voices.value=old;voices.disabled=!list.length;return list;}
-  function speak(text){try{const list=localVoices(synth,language.value);if(!text?.trim())throw new Error('请先选中文字或填写输入框');player.play(text,list[Number(voices.value)],rate.value);}catch(e){say(e.message);}}
+  function repopulate(){const old=voices.value;voices.replaceChildren(); const prefix=language.value.split('-')[0];const list=[...localVoices(synth,language.value),...nativeVoices.filter(v=>v.lang.split('-')[0].toLowerCase()===prefix.toLowerCase())];voiceList=list;list.forEach((v,i)=>voices.append(element('option',v.name+(v.native?'（Windows 本地）':''),{value:String(i)})));if(!list.length)voices.append(element('option','没有本地声音',{value:''}));else if(list[Number(old)])voices.value=old;voices.disabled=!list.length;return list;}
+  function speak(text){try{if(!text?.trim())throw new Error('请先选中文字或填写输入框');const voice=voiceList[Number(voices.value)];if(!voice)throw new Error('没有本地朗读声音');stopAll();lastBackend=voice.native?'native':'browser';currentPlayer().play(text,voice,rate.value);}catch(e){say(e.message);}}
   const read=button('🔊 朗读选中文字',()=>speak(selectionAtClick||selected||win.getSelection()?.toString()||''));
   read.addEventListener('pointerdown',()=>{selectionAtClick=win.getSelection()?.toString()||selected;});
   const readDraft=button('朗读草稿',()=>speak((activeInput?.isConnected?activeInput:anchor)?.value||''));
   const latest=button('朗读最近回答',()=>{const ans=Array.from(document.querySelectorAll('article.qa .a')).filter(e=>e.id!=='pending').at(-1);if(ans){const clone=ans.cloneNode(true);clone.querySelectorAll('button,script,style,input,textarea').forEach(e=>e.remove());speak(clone.textContent);}else say('还没有可朗读的回答');});
-  const pause=button('暂停',()=>player.pause()),resume=button('继续',()=>player.resume()),stop=button('停止',()=>player.stop()),replay=button('重播',()=>player.replay());
+  const pause=button('暂停',()=>currentPlayer().pause()),resume=button('继续',()=>currentPlayer().resume()),stop=button('停止',stopAll),replay=button('重播',()=>currentPlayer().replay());
   async function refresh(announce=true){const seq=++checkSeq,lang=language.value;repopulate();const state=await recognitionState(Ctor,lang);if(destroyed||seq!==checkSeq)return;mic.disabled=starting||!!recording||state!=='available';pack.hidden=state!=='downloadable'||typeof Ctor?.install!=='function';pack.disabled=starting||!!recording; if(announce)say(state==='available'?'本机识别可用，点击麦克风开始':state==='downloadable'?'需下载安装本地语音包':state==='downloading'?'正在下载本地语音包，请稍后刷新':'本机识别不可用；不会自动使用在线服务。');}
-  language.addEventListener('change',()=>{if(recording)recording.abort();player.stop();refresh();});
+  language.addEventListener('change',()=>{if(recording)recording.abort();stopAll();refresh();});
   synth?.addEventListener?.('voiceschanged',repopulate);
   document.addEventListener('selectionchange',()=>{const t=win.getSelection()?.toString();if(t?.trim())selected=t.slice(0,16000);});
   document.addEventListener('focusin',e=>{if(e.target.matches?.(selector+', .card-input'))activeInput=e.target;});
-  win.addEventListener('pagehide',()=>{destroyed=true;clearTimeout(interval);recording?.abort();player.stop();});
+  win.addEventListener('pagehide',()=>{destroyed=true;clearTimeout(interval);recording?.abort();stopAll();});
   const row=element('div','',{class:'vl-voice-row'}),row2=element('div','',{class:'vl-voice-row'});
   row.append(language,mic,stopMic,pack);row2.append(voices,rate,read,readDraft);if(root.dataset.input==='#ask-input')row2.append(latest);row2.append(pause,resume,stop,replay);
-  root.append(row,row2,msg);refresh();
+  root.append(row,row2,audio,msg);refresh();
 }
 if(typeof document!=='undefined'){
   for(const root of document.querySelectorAll('[data-vibe-voice]')) mountVoice(root);

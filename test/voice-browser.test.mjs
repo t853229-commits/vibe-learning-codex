@@ -7,6 +7,7 @@ import net from 'node:net';
 import {execFileSync,spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {findBrowser} from '../platform.mjs';
+import {windowsVoices} from '../voice-native.mjs';
 
 const here=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -54,6 +55,15 @@ test('actual isolated home/topic pages, simulated on-device speech events, local
   const actual=await ui.ev(`(async()=>{const C=window.SpeechRecognition||window.webkitSpeechRecognition;let caps={api:typeof C?.available==='function',install:typeof C?.install==='function',localVoices:(speechSynthesis?.getVoices()||[]).filter(v=>v.localService).map(v=>v.lang)};for(const lang of ['zh-CN','en-US']){try{caps[lang]=await C.available({langs:[lang],processLocally:true})}catch{caps[lang]='unavailable'}}return caps})()`);
   console.log('Actual isolated Chrome/Edge capability probe:',JSON.stringify(actual));
   assert.match(await (await fetch(base+'/_voice.mjs')).text(),/processLocally/);
+  const native=await get(base,'/api/voice/voices');assert.ok(Array.isArray(native.voices));assert.ok(native.voices.every(v=>v.localService===true&&v.native===true));
+  const osVoices=await windowsVoices().catch(()=>[]);assert.deepEqual(native.voices.map(v=>v.name).sort(),osVoices.map(v=>v.name).sort());console.log('Native voices from actual HTTP endpoint:',native.voices.map(v=>v.lang).join(',')); const english=native.voices.find(v=>v.lang.startsWith('en'));
+  if(english){
+    const payload={text:'A stack is last in first out.',voice:english.name,rate:1};
+    assert.equal((await call(base,'/api/voice/speak',payload,'https://example.invalid')).status,403);
+    const sound=await call(base,'/api/voice/speak',payload);assert.equal(sound.status,200);assert.equal(sound.headers.get('content-type'),'audio/wav');assert.equal(Buffer.from(await sound.arrayBuffer()).toString('ascii',0,4),'RIFF');
+    await ui.ev(`(()=>{const lang=document.querySelector('[data-vibe-voice] select');lang.value='en-US';lang.dispatchEvent(new Event('change'));document.querySelector('.vl-voice').open=true})()`);
+    await ui.until('Array.from(document.querySelectorAll("[data-vibe-voice] select:nth-of-type(1) option")).some(x=>x.textContent.includes("Windows 本地"))');
+  }
   // Inject only synthetic adapter in this isolated browser; test UI entry and draft behavior, no real microphone or cloud.
   const fake=`class Fake {constructor(){this.processLocally=false}static async available(o){if(!o.processLocally)throw Error('cloud');return 'available'}static async install(){return true}start(){if(!this.processLocally)throw Error('cloud');window.__rec=this;this.onresult({resultIndex:0,results:[Object.assign([{transcript:this.lang==='zh-CN'?'解释 Java 栈':'Explain a stack'}],{isFinal:true})]})}stop(){this.onend()}abort(){this.onend()}};window.SpeechRecognition=Fake;const root=document.createElement('div');root.dataset.input='#q';document.body.append(root);root.id='fakeVoice';(await import('/_voice.mjs')).mountVoice(root,window)`;
   await ui.ev('(async()=>{'+fake+'})()');await ui.until('!document.querySelector("#fakeVoice button").disabled');
